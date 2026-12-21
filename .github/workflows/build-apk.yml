@@ -32,10 +32,13 @@ jobs:
           npx cap add android
           npx cap sync android
           if [ -f "icon.png" ]; then
+            python3 -m pip install pillow --quiet
+            python3 -c "from PIL import Image; img = Image.open('icon.png').convert('RGBA').resize((512, 512)); img.save('real_icon.png', 'PNG')"
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
             for dir in android/app/src/main/res/mipmap-*; do
-              cp -f icon.png "$dir/ic_launcher.png"
-              cp -f icon.png "$dir/ic_launcher_round.png"
-              cp -f icon.png "$dir/ic_launcher_foreground.png"
+              cp -f real_icon.png "$dir/ic_launcher.png"
+              cp -f real_icon.png "$dir/ic_launcher_round.png"
+              cp -f real_icon.png "$dir/ic_launcher_foreground.png"
             done
           fi
           cd android
