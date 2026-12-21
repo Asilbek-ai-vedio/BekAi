@@ -17,8 +17,11 @@ const PLANS = [
 
 export function PricingModal({ open, onClose, appSettings }: PricingModalProps) {
   const { user, refreshSettings } = useAuth()
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(() => {
+    try { return sessionStorage.getItem('bek-selected-plan') } catch { return null }
+  })
   const [receipt, setReceipt] = useState<File | null>(null)
+  const [receiptPreview, setReceiptPreview] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [copied, setCopied] = useState(false)
@@ -29,21 +32,19 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
     if (!open) return
     setDone(false)
     setError(null)
-    setReceipt(null)
-    supabase
-      .from('settings')
-      .select('id, card_number, card_holder, support_username')
-      .eq('id', 1)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data) setLiveSettings(data as AppSettingsRow)
-      })
+    supabase.from('settings').select('id, card_number, card_holder, support_username').eq('id', 1).maybeSingle()
+      .then(({ data }) => { if (data) setLiveSettings(data as AppSettingsRow) })
   }, [open])
 
   if (!open) return null
 
   const activeSettings = liveSettings ?? appSettings
   const telegram = activeSettings?.support_username?.replace('@', '') ?? ''
+
+  function selectPlan(name: string) {
+    setSelected(name)
+    try { sessionStorage.setItem('bek-selected-plan', name) } catch { /* ignore */ }
+  }
 
   function copyCard() {
     if (!activeSettings?.card_number) return
@@ -52,14 +53,19 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
     setTimeout(() => setCopied(false), 2000)
   }
 
-  async function handleReceiptChange(e: ChangeEvent<HTMLInputElement>) {
+  function handleReceiptChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
-    if (file) setReceipt(file)
+    if (!file) return
+    setReceipt(file)
+    setError(null)
+    const reader = new FileReader()
+    reader.onload = () => { if (typeof reader.result === 'string') setReceiptPreview(reader.result) }
+    reader.readAsDataURL(file)
   }
 
   async function submitPayment() {
     if (!user || !selected) return
-    if (!receipt) {
+    if (!receipt && !receiptPreview) {
       setError('Iltimos, avval toʻlov cheki rasmini yuklang.')
       return
     }
@@ -67,16 +73,17 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
     setBusy(true)
     setError(null)
 
-    let receiptUrl: string | null = null
-    const ext = receipt.name.split('.').pop() || 'jpg'
-    const path = `${user.id}/${Date.now()}.${ext}`
-    const { error: upErr } = await supabase.storage
-      .from('receipts')
-      .upload(path, receipt, { contentType: receipt.type, upsert: true })
-
-    if (!upErr) {
-      const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
-      receiptUrl = pub?.publicUrl ?? null
+    let receiptUrl: string | null = receiptPreview
+    if (receipt) {
+      const ext = receipt.name.split('.').pop() || 'jpg'
+      const path = `${user.id}/${Date.now()}.${ext}`
+      const { error: upErr } = await supabase.storage
+        .from('receipts')
+        .upload(path, receipt, { contentType: receipt.type || 'image/jpeg', upsert: true })
+      if (!upErr) {
+        const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
+        if (pub?.publicUrl) receiptUrl = pub.publicUrl
+      }
     }
 
     const { error: insErr } = await supabase.from('payments').insert({
@@ -93,33 +100,37 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
       setError('Toʻlovni saqlashda xatolik: ' + insErr.message)
       return
     }
+    try {
+      sessionStorage.removeItem('bek-selected-plan')
+      sessionStorage.removeItem('bek-pricing-open')
+    } catch { /* ignore */ }
+    setReceipt(null)
+    setReceiptPreview(null)
     await refreshSettings()
     setDone(true)
   }
 
+  function handleClose() {
+    try { sessionStorage.removeItem('bek-pricing-open') } catch { /* ignore */ }
+    onClose()
+  }
+
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center">
-      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-gray-900 border border-gray-700 p-5 max-h-[85vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center">
+      <div className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl bg-gray-900 border border-gray-700 p-5 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between mb-1">
           <h2 className="text-base font-semibold text-zinc-50">+ Tanga olish</h2>
-          <button onClick={onClose} className="text-zinc-400 hover:text-zinc-200">
+          <button onClick={handleClose} className="text-zinc-400 hover:text-zinc-200">
             <X className="w-5 h-5" />
           </button>
         </div>
-        <p className="text-xs text-zinc-500 mb-4">
-          Toʻlov Uzcard yoki Humo karta orqali. Chekni yuklab, tasdiqlang.
-        </p>
+        <p className="text-xs text-zinc-500 mb-4">Toʻlov Uzcard yoki Humo karta orqali. Chekni yuklab, tasdiqlang.</p>
 
         {activeSettings && (
           <div className="rounded-xl bg-gray-800 border border-gray-700 p-4 mb-4 space-y-2">
             <div className="flex items-center justify-between">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                Toʻlov kartasi
-              </p>
-              <button
-                onClick={copyCard}
-                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300"
-              >
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">Toʻlov kartasi</p>
+              <button type="button" onClick={copyCard} className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300">
                 <Copy className="w-3 h-3" />
                 {copied ? 'Nusxalandi ✓' : 'Nusxalash'}
               </button>
@@ -132,12 +143,7 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
               </div>
             </div>
             {telegram && (
-              <a
-                href={`https://t.me{telegram}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300"
-              >
+              <a href={`https://t.me{telegram}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300">
                 <Send className="w-3.5 h-3.5" />
                 Aloqa: {activeSettings.support_username}
                 <ExternalLink className="w-3 h-3" />
@@ -148,24 +154,11 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
 
         <div className="space-y-3">
           {PLANS.map((p) => (
-            <div
-              key={p.name}
-              className={`rounded-xl border p-4 ${
-                selected === p.name
-                  ? 'border-blue-500/60 bg-blue-600/5'
-                  : p.popular
-                  ? 'border-gray-600 bg-gray-800/50'
-                  : 'border-gray-700 bg-gray-800/50'
-              }`}
-            >
+            <div key={p.name} className={`rounded-xl border p-4 ${selected === p.name ? 'border-blue-500/60 bg-blue-600/5' : 'border-gray-700 bg-gray-800/50'}`}>
               <div className="flex items-center justify-between mb-1">
                 <div className="flex items-center gap-2">
                   <h3 className="text-sm font-semibold text-zinc-100">{p.name}</h3>
-                  {p.popular && (
-                    <span className="rounded-full bg-blue-600/20 text-blue-300 px-2 py-0.5 text-[10px] font-medium">
-                      Ommabop
-                    </span>
-                  )}
+                  {p.popular && <span className="rounded-full bg-blue-600/20 text-blue-300 px-2 py-0.5 text-[10px] font-medium">Ommabop</span>}
                 </div>
                 <span className="text-sm font-bold text-blue-400">{p.price} soʻm</span>
               </div>
@@ -175,14 +168,7 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
                   <Check className="w-3.5 h-3.5 text-blue-400" />
                   {p.credits} tanga
                 </span>
-                <button
-                  onClick={() => setSelected(p.name)}
-                  className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors ${
-                    selected === p.name
-                      ? 'bg-gray-700 text-zinc-100'
-                      : 'bg-blue-600 hover:bg-blue-500 text-white'
-                  }`}
-                >
+                <button type="button" onClick={() => selectPlan(p.name)} className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition-colors ${selected === p.name ? 'bg-gray-700 text-zinc-100' : 'bg-blue-600 hover:bg-blue-500 text-white'}`}>
                   {selected === p.name ? 'Tanlandi ✓' : 'Sotib olish'}
                 </button>
               </div>
@@ -192,26 +178,19 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
 
         <div className="mt-4 rounded-xl border border-dashed border-gray-700 bg-gray-800/40 p-4 text-center">
           {done ? (
-            <p className="text-xs text-emerald-400 font-medium">
-              Toʻlov cheki qabul qilindi! Admin tasdiqlaganidan soʻng tangalaringiz darhol qoʻshiladi.
-            </p>
+            <p className="text-xs text-emerald-400 font-medium">Toʻlov cheki yuborildi! Admin tasdiqlaganidan soʻng tangalaringiz darhol qoʻshiladi.</p>
           ) : (
             <>
               <p className="text-xs text-zinc-400 mb-2">
-                {selected
-                  ? `"${selected}" tarifi tanlandi. Toʻlov qilgandan soʻng, chek rasmini yuklang.`
-                  : 'Avval tarif tanlang, soʻng toʻlov qilib chekni yuklang.'}
+                {selected ? `"${selected}" tarifi tanlandi. Chek rasmini yuklang.` : 'Avval tarif tanlang, soʻng chekni yuklang.'}
               </p>
-              <label className="inline-block cursor-pointer rounded-lg bg-gray-700 hover:bg-gray-600 px-4 py-2 text-xs font-medium text-zinc-100 transition-colors">
-                {receipt ? `Chek tanlandi: ${receipt.name} ✓` : 'Chekni yuklash'}
+              <label className="inline-block cursor-pointer rounded-lg bg-gray-700 hover:bg-gray-600 px-4 py-2 text-xs font-medium text-zinc-100">
+                {receipt ? 'Chek tanlandi ✓' : 'Chekni yuklash'}
                 <input type="file" accept="image/*" className="hidden" onChange={handleReceiptChange} />
               </label>
+              {receiptPreview && <img src={receiptPreview} alt="Chek" className="mt-3 mx-auto max-h-32 rounded-lg border border-gray-700" />}
               {selected && (
-                <button
-                  onClick={submitPayment}
-                  disabled={busy}
-                  className="mt-3 block w-full rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 py-2.5 text-xs font-semibold text-white transition-colors"
-                >
+                <button type="button" onClick={submitPayment} disabled={busy} className="mt-3 block w-full rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 py-2.5 text-xs font-semibold text-white">
                   {busy ? 'Yuborilmoqda...' : 'Toʻlovni yuborish'}
                 </button>
               )}
