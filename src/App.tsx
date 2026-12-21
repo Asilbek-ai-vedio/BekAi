@@ -193,7 +193,6 @@ export default function App() {
                 format: v.format,
                 quality: v.quality,
                 imageUrl: v.image_url,
-                videoUrl: v.video_url,
               })
             }
           />
