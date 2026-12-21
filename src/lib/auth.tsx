@@ -85,33 +85,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       setSession(data.session)
-      if (!data.session) setLoading(false)
+      setLoading(false)
     })
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => {
       setSession(s)
-      if (!s) {
-        setSettings(null)
-        setLoading(false)
-      }
+      setLoading(false)
+      if (!s) setSettings(null)
     })
     return () => sub.subscription.unsubscribe()
   }, [])
 
   useEffect(() => {
-    if (!session?.user) return
-    let active = true
-    ;(async () => {
-      await syncAndFetchUser(session.user)
-      if (active) setLoading(false)
-    })()
+    const u = session?.user
+    if (!u?.email) return
 
-    const interval = setInterval(() => {
-      syncAndFetchUser(session.user)
-    }, 10000)
+    syncAndFetchUser(u)
+
+    const channel = supabase
+      .channel(`user-live-${u.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'users', filter: `email=eq.${u.email}` },
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | undefined
+          if (row && typeof row.credits === 'number') {
+            setSettings((prev) => ({
+              id: (row.id as string) || prev?.id || u.id,
+              credits: row.credits as number,
+              video_format: (row.video_format as string) || prev?.video_format || '9:16',
+              video_quality: (row.video_quality as string) || prev?.video_quality || '1080p',
+              is_blocked: Boolean(row.is_blocked),
+            }))
+          } else {
+            syncAndFetchUser(u)
+          }
+        }
+      )
+      .subscribe()
 
     return () => {
-      active = false
-      clearInterval(interval)
+      supabase.removeChannel(channel)
     }
   }, [session, syncAndFetchUser])
 
