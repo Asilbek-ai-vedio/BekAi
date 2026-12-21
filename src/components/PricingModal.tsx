@@ -1,5 +1,5 @@
-import { useState, ChangeEvent } from 'react'
-import { X, Check, CreditCard, Send, ExternalLink } from 'lucide-react'
+import { useState, useEffect, ChangeEvent } from 'react'
+import { X, Check, CreditCard, Send, ExternalLink, Copy } from 'lucide-react'
 import { supabase, AppSettingsRow } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 
@@ -10,21 +10,47 @@ interface PricingModalProps {
 }
 
 const PLANS = [
-  { name: 'Boshlangʻich', price: '15 000', credits: 50, note: 'Yangi boshlovchilar uchun' },
-  { name: 'Standart', price: '35 000', credits: 150, note: 'Eng ommabop tarif', popular: true },
-  { name: 'Pro', price: '75 000', credits: 500, note: 'Professional foydalanuvchilar uchun' },
+  { name: 'Boshlangʻich', price: '15 000', amount: 15000, credits: 50, note: 'Yangi boshlovchilar uchun' },
+  { name: 'Standart', price: '35 000', amount: 35000, credits: 150, note: 'Eng ommabop tarif', popular: true },
+  { name: 'Pro', price: '75 000', amount: 75000, credits: 500, note: 'Professional foydalanuvchilar uchun' },
 ]
 
 export function PricingModal({ open, onClose, appSettings }: PricingModalProps) {
-  const { user } = useAuth()
+  const { user, refreshSettings } = useAuth()
   const [selected, setSelected] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [liveSettings, setLiveSettings] = useState<AppSettingsRow | null>(appSettings)
+
+  useEffect(() => {
+    if (!open) return
+    setDone(false)
+    setError(null)
+    setReceipt(null)
+    supabase
+      .from('settings')
+      .select('id, card_number, card_holder, support_username')
+      .eq('id', 1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) setLiveSettings(data as AppSettingsRow)
+      })
+  }, [open])
+
   if (!open) return null
 
-  const telegram = appSettings?.support_username?.replace('@', '') ?? ''
+  const activeSettings = liveSettings ?? appSettings
+  const telegram = activeSettings?.support_username?.replace('@', '') ?? ''
+
+  function copyCard() {
+    if (!activeSettings?.card_number) return
+    navigator.clipboard.writeText(activeSettings.card_number.replace(/\s+/g, ''))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
 
   async function handleReceiptChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
@@ -33,33 +59,41 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
 
   async function submitPayment() {
     if (!user || !selected) return
+    if (!receipt) {
+      setError('Iltimos, avval toʻlov cheki rasmini yuklang.')
+      return
+    }
     const plan = PLANS.find((p) => p.name === selected)!
     setBusy(true)
     setError(null)
+
     let receiptUrl: string | null = null
-    if (receipt) {
-      const path = `${user.id}/${Date.now()}-${receipt.name}`
-      const { error: upErr } = await supabase.storage
-        .from('receipts')
-        .upload(path, receipt, { contentType: receipt.type })
-      if (!upErr) {
-        const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
-        receiptUrl = pub?.publicUrl ?? null
-      }
+    const ext = receipt.name.split('.').pop() || 'jpg'
+    const path = `${user.id}/${Date.now()}.${ext}`
+    const { error: upErr } = await supabase.storage
+      .from('receipts')
+      .upload(path, receipt, { contentType: receipt.type, upsert: true })
+
+    if (!upErr) {
+      const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
+      receiptUrl = pub?.publicUrl ?? null
     }
+
     const { error: insErr } = await supabase.from('payments').insert({
       user_email: user.email,
       plan_name: plan.name,
-      amount_uzs: plan.price,
+      amount_uzs: plan.amount,
       credits_amount: plan.credits,
       receipt_url: receiptUrl,
       status: 'kutilmoqda',
     })
+
     setBusy(false)
     if (insErr) {
-      setError('Toʻlovni saqlashda xatolik. Qaytadan urinib koʻring.')
+      setError('Toʻlovni saqlashda xatolik: ' + insErr.message)
       return
     }
+    await refreshSettings()
     setDone(true)
   }
 
@@ -76,27 +110,36 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
           Toʻlov Uzcard yoki Humo karta orqali. Chekni yuklab, tasdiqlang.
         </p>
 
-        {appSettings && (
+        {activeSettings && (
           <div className="rounded-xl bg-gray-800 border border-gray-700 p-4 mb-4 space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-              Toʻlov kartasi
-            </p>
+            <div className="flex items-center justify-between">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                Toʻlov kartasi
+              </p>
+              <button
+                onClick={copyCard}
+                className="inline-flex items-center gap-1 text-[11px] text-blue-400 hover:text-blue-300"
+              >
+                <Copy className="w-3 h-3" />
+                {copied ? 'Nusxalandi ✓' : 'Nusxalash'}
+              </button>
+            </div>
             <div className="flex items-center gap-3">
-              <CreditCard className="w-8 h-8 text-blue-400" />
+              <CreditCard className="w-8 h-8 text-blue-400 shrink-0" />
               <div>
-                <p className="text-sm font-bold text-zinc-100 tracking-wider">{appSettings.card_number}</p>
-                <p className="text-[11px] text-zinc-500">{appSettings.card_holder}</p>
+                <p className="text-sm font-bold text-zinc-100 tracking-wider">{activeSettings.card_number}</p>
+                <p className="text-[11px] text-zinc-400 uppercase">{activeSettings.card_holder}</p>
               </div>
             </div>
             {telegram && (
               <a
-                href={`https://t.me/${telegram}`}
+                href={`https://t.me{telegram}`}
                 target="_blank"
                 rel="noreferrer"
                 className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300"
               >
                 <Send className="w-3.5 h-3.5" />
-                Aloqa: {appSettings.support_username}
+                Aloqa: {activeSettings.support_username}
                 <ExternalLink className="w-3 h-3" />
               </a>
             )}
@@ -149,18 +192,18 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
 
         <div className="mt-4 rounded-xl border border-dashed border-gray-700 bg-gray-800/40 p-4 text-center">
           {done ? (
-            <p className="text-xs text-blue-300 font-medium">
-              Toʻlov cheki qabul qilindi! Tekshiruvdan soʻng tangalaringiz qoʻshiladi.
+            <p className="text-xs text-emerald-400 font-medium">
+              Toʻlov cheki qabul qilindi! Admin tasdiqlaganidan soʻng tangalaringiz darhol qoʻshiladi.
             </p>
           ) : (
             <>
               <p className="text-xs text-zinc-400 mb-2">
                 {selected
-                  ? `"${selected}" tarifi tanlandi. Toʻlov qilgandan soʻng, chek yoki kvitansiya rasmini yuklang.`
+                  ? `"${selected}" tarifi tanlandi. Toʻlov qilgandan soʻng, chek rasmini yuklang.`
                   : 'Avval tarif tanlang, soʻng toʻlov qilib chekni yuklang.'}
               </p>
               <label className="inline-block cursor-pointer rounded-lg bg-gray-700 hover:bg-gray-600 px-4 py-2 text-xs font-medium text-zinc-100 transition-colors">
-                {receipt ? 'Chek tanlandi ✓' : 'Chekni yuklash'}
+                {receipt ? `Chek tanlandi: ${receipt.name} ✓` : 'Chekni yuklash'}
                 <input type="file" accept="image/*" className="hidden" onChange={handleReceiptChange} />
               </label>
               {selected && (
@@ -172,7 +215,7 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
                   {busy ? 'Yuborilmoqda...' : 'Toʻlovni yuborish'}
                 </button>
               )}
-              {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
+              {error && <p className="mt-2 text-xs text-red-400">{error}</p>}
             </>
           )}
         </div>
