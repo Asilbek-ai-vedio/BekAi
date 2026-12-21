@@ -27,10 +27,25 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Add Android, Set Icon and Build APK
+      - name: Add Android, Permissions, Icon and Build APK
         run: |
           npx cap add android
           npx cap sync android
+          python3 -c "
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p).read()
+          perms = '''    <uses-permission android:name=\"android.permission.INTERNET\" />
+              <uses-permission android:name=\"android.permission.RECORD_AUDIO\" />
+              <uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />
+              <uses-permission android:name=\"android.permission.CAMERA\" />
+              <uses-permission android:name=\"android.permission.READ_MEDIA_IMAGES\" />
+              <uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\" />
+              <uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" />
+              <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\" />
+          '''
+          s = s.replace('<uses-permission android:name=\"android.permission.INTERNET\" />', perms)
+          open(p, 'w').write(s)
+          "
           if [ -f "icon.png" ]; then
             python3 -m pip install pillow --quiet
             python3 -c "from PIL import Image; img = Image.open('icon.png').convert('RGBA').resize((512, 512)); img.save('real_icon.png', 'PNG')"
