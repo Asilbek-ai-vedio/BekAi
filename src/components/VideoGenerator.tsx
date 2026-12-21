@@ -1,5 +1,5 @@
-import { useState, ChangeEvent } from 'react'
-import { Plus, Send, Mic, Music, Volume2, ImagePlus, Loader2 } from 'lucide-react'
+import { useState, useRef, ChangeEvent } from 'react'
+import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Loader2, Trash2 } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
@@ -33,14 +33,58 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
   const [sending, setSending] = useState(false)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
 
+  const [recording, setRecording] = useState(false)
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
+  const [audioUrl, setAudioUrl] = useState<string | null>(null)
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<Blob[]>([])
+
+  async function startRecording() {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      chunksRef.current = []
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunksRef.current.push(e.data)
+      }
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
+        setAudioBlob(blob)
+        setAudioUrl(URL.createObjectURL(blob))
+        stream.getTracks().forEach((t) => t.stop())
+      }
+      mediaRecorderRef.current = recorder
+      recorder.start()
+      setRecording(true)
+    } catch {
+      alert('Mikrofonga ruxsat berilmadi. Telefon sozlamalaridan mikrofonga ruxsat bering.')
+    }
+  }
+
+  function stopRecording() {
+    if (mediaRecorderRef.current && recording) {
+      mediaRecorderRef.current.stop()
+      setRecording(false)
+    }
+  }
+
+  function handleVoiceClick(id: string) {
+    setVoice(id)
+    if (id === 'record') {
+      if (recording) stopRecording()
+      else startRecording()
+    } else if (recording) {
+      stopRecording()
+    }
+  }
+
   async function handleImageChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
     setPhoto(file)
     setPreviewUrl(URL.createObjectURL(file))
   }
-
-  async function handleSend(text?: string) {
+    async function handleSend(text?: string) {
     const content = (text ?? input).trim()
     if (!content || sending || !user?.email) return
 
@@ -90,7 +134,8 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       return
     }
     await refreshSettings()
-        let imageUrl: string | null = null
+
+    let imageUrl: string | null = null
     if (photo) {
       const ext = photo.name.split('.').pop() || 'jpg'
       const path = `${user.id}/${inserted.id}-${Date.now()}.${ext}`
@@ -104,11 +149,23 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       }
     }
 
+    let voiceUrl: string | null = null
+    if (audioBlob) {
+      const path = `${user.id}/${inserted.id}-${Date.now()}.webm`
+      const { error: audErr } = await supabase.storage
+        .from('receipts')
+        .upload(path, audioBlob, { contentType: 'audio/webm', upsert: true })
+      if (!audErr) {
+        const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
+        voiceUrl = pub?.publicUrl ?? null
+      }
+    }
+
     setMessages((m) => [...m, { role: 'system', text: 'AI video yaratilmoqda, biroz kuting...' }])
 
     try {
       const { data: fnData, error: fnErr } = await supabase.functions.invoke('generate-video', {
-        body: { videoId: inserted.id, prompt: content, imageUrl, voice, format, quality },
+        body: { videoId: inserted.id, prompt: content, imageUrl, voiceUrl, voice, format, quality },
       })
 
       if (!fnErr && fnData?.videoUrl) {
@@ -117,6 +174,8 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
         setSending(false)
         setPhoto(null)
         setPreviewUrl(null)
+        setAudioBlob(null)
+        setAudioUrl(null)
         onVideoCreated()
         setModalVideo({ title, prompt: content, voice, format, quality, imageUrl, videoUrl: fnData.videoUrl })
         return
@@ -131,6 +190,8 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       setSending(false)
       setPhoto(null)
       setPreviewUrl(null)
+      setAudioBlob(null)
+      setAudioUrl(null)
       onVideoCreated()
       setModalVideo({ title, prompt: content, voice, format, quality, imageUrl })
     }, 3000)
@@ -182,23 +243,39 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
         </div>
       )}
 
+      {audioUrl && (
+        <div className="px-3 pb-2 flex items-center gap-2">
+          <audio src={audioUrl} controls className="h-8 flex-1" />
+          <button
+            onClick={() => { setAudioBlob(null); setAudioUrl(null) }}
+            className="p-2 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25"
+            title="Ovozni oʻchirish"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="px-3 pb-1">
         <div className="flex gap-1.5 overflow-x-auto pb-2">
           {VOICES.map((v) => {
-            const Icon = v.icon
+            const isRec = v.id === 'record' && recording
+            const Icon = isRec ? Square : v.icon
             const active = voice === v.id
             return (
               <button
                 key={v.id}
-                onClick={() => setVoice(v.id)}
+                onClick={() => handleVoiceClick(v.id)}
                 className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap ${
-                  active
+                  isRec
+                    ? 'bg-red-600/20 text-red-400 border border-red-500/50 animate-pulse'
+                    : active
                     ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40'
                     : 'bg-gray-900 text-zinc-400 border border-gray-700'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
-                {v.label}
+                {isRec ? 'Toʻxtatish (Yozilmoqda...)' : v.label}
               </button>
             )
           })}
