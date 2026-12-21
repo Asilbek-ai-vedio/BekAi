@@ -32,13 +32,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [settings, setSettings] = useState<SettingsRow | null>(null)
   const [loading, setLoading] = useState(true)
 
-  const refreshSettings = useCallback(async () => {
-    const { data, error } = await supabase
+  const syncAndFetchUser = useCallback(async (u: User) => {
+    const email = u.email ?? ''
+    if (!email) return
+
+    const { data: existing } = await supabase
       .from('users')
-      .select('id, credits, video_format, video_quality')
+      .select('id, email, full_name, credits, video_format, video_quality, is_blocked')
+      .eq('email', email)
       .maybeSingle()
-    if (!error && data) setSettings(data as SettingsRow)
+
+    if (existing) {
+      setSettings({
+        id: existing.id,
+        credits: existing.credits ?? 0,
+        video_format: existing.video_format ?? '9:16',
+        video_quality: existing.video_quality ?? '1080p',
+        is_blocked: existing.is_blocked ?? false,
+      })
+    } else {
+      const fullName =
+        (u.user_metadata?.full_name as string | undefined) ||
+        email.split('@')[0]
+      const { data: created } = await supabase
+        .from('users')
+        .insert({
+          email,
+          full_name: fullName,
+          credits: 0,
+          is_blocked: false,
+        })
+        .select('id, credits, video_format, video_quality, is_blocked')
+        .maybeSingle()
+
+      if (created) {
+        setSettings({
+          id: created.id,
+          credits: created.credits ?? 0,
+          video_format: created.video_format ?? '9:16',
+          video_quality: created.video_quality ?? '1080p',
+          is_blocked: created.is_blocked ?? false,
+        })
+      }
+    }
   }, [])
+
+  const refreshSettings = useCallback(async () => {
+    if (!session?.user) return
+    await syncAndFetchUser(session.user)
+  }, [session, syncAndFetchUser])
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
@@ -57,18 +99,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!session?.user) return
+    let active = true
     ;(async () => {
-      await refreshSettings()
-      setLoading(false)
+      await syncAndFetchUser(session.user)
+      if (active) setLoading(false)
     })()
-  }, [session, refreshSettings])
+
+    const interval = setInterval(() => {
+      syncAndFetchUser(session.user)
+    }, 10000)
+
+    return () => {
+      active = false
+      clearInterval(interval)
+    }
+  }, [session, syncAndFetchUser])
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut()
   }, [])
 
   return (
-    <Ctx.Provider value={{ session, user: session?.user ?? null, settings, loading, refreshSettings, signOut }}>
+    <Ctx.Provider
+      value={{
+        session,
+        user: session?.user ?? null,
+        settings,
+        loading,
+        refreshSettings,
+        signOut,
+      }}
+    >
       {children}
     </Ctx.Provider>
   )
