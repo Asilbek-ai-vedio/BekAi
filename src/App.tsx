@@ -1,0 +1,139 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Menu, Plus, Clapperboard } from 'lucide-react'
+import { useAuth } from '@/lib/auth'
+import { supabase, VideoRow, NotificationRow, AppSettingsRow } from '@/lib/supabase'
+import AuthScreen from '@/components/AuthScreen'
+import { Sidebar } from '@/components/Sidebar'
+import { VideoGenerator } from '@/components/VideoGenerator'
+import { MyVideos } from '@/components/MyVideos'
+import { NotificationsBell, fetchNotifications } from '@/components/NotificationsBell'
+import { PricingModal } from '@/components/PricingModal'
+import { SettingsModal } from '@/components/SettingsModal'
+import { VideoPreviewModal, PreviewVideo } from '@/components/VideoPreviewModal'
+
+export default function App() {
+  const { session, settings, loading, user } = useAuth()
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [showPricing, setShowPricing] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [showNotif, setShowNotif] = useState(false)
+  const [history, setHistory] = useState<VideoRow[]>([])
+  const [notifications, setNotifications] = useState<NotificationRow[]>([])
+  const [appSettings, setAppSettings] = useState<AppSettingsRow | null>(null)
+  const [chatKey, setChatKey] = useState(0)
+  const [preview, setPreview] = useState<PreviewVideo | null>(null)
+
+  const loadHistory = useCallback(async () => {
+    if (!user) return
+    const { data } = await supabase
+      .from('videos')
+      .select('id, title, prompt, image_url, voice, format, quality, video_url, status, created_at')
+      .order('created_at', { ascending: false })
+      .limit(50)
+    if (data) setHistory(data as VideoRow[])
+  }, [user])
+
+  const loadNotifications = useCallback(async () => {
+    if (!user) return
+    setNotifications(await fetchNotifications())
+  }, [user])
+
+  useEffect(() => {
+    loadHistory()
+    loadNotifications()
+    supabase
+      .from('settings')
+      .select('id, card_number, card_holder, support_username')
+      .eq('id', 1)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data) setAppSettings(data as AppSettingsRow)
+      })
+  }, [loadHistory, loadNotifications])
+
+  if (loading) {
+    return (
+      <div className="app-shell flex items-center justify-center">
+        <Clapperboard className="w-10 h-10 text-blue-500 animate-pulse" />
+      </div>
+    )
+  }
+
+  if (!session) return <AuthScreen />
+
+  return (
+    <div className="app-shell flex flex-col">
+      <header className="flex items-center justify-between px-4 py-3 border-b border-gray-800 bg-gray-900/80 backdrop-blur">
+        <button
+          onClick={() => setSidebarOpen(true)}
+          className="w-9 h-9 rounded-lg hover:bg-gray-800 flex items-center justify-center transition-colors"
+          aria-label="Menyu"
+        >
+          <Menu className="w-5.5 h-5.5 text-zinc-200" />
+        </button>
+        <div className="flex items-center gap-2">
+          <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center">
+            <span className="text-xs font-bold text-white tracking-tight">BA</span>
+          </div>
+          <div>
+            <h1 className="text-base font-semibold text-zinc-50 leading-tight">BEK AI</h1>
+            <button
+              onClick={() => setShowSettings(true)}
+              className="text-[11px] text-blue-400 hover:text-blue-300"
+            >
+              Video Pro
+            </button>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 rounded-full bg-gray-800 border border-gray-700 px-2.5 py-1.5">
+            <Clapperboard className="w-3.5 h-3.5 text-amber-400" />
+            <span className="text-xs font-semibold text-zinc-100">{settings?.credits ?? 0}</span>
+          </div>
+          <NotificationsBell open={showNotif} onOpenChange={setShowNotif} items={notifications} />
+          <button
+            onClick={() => setChatKey((k) => k + 1)}
+            className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 flex items-center justify-center transition-colors"
+            aria-label="Yangi video"
+          >
+            <Plus className="w-5 h-5 text-white" />
+          </button>
+        </div>
+      </header>
+
+      <VideoGenerator
+        key={chatKey}
+        format={settings?.video_format ?? '9:16'}
+        quality={settings?.video_quality ?? '1080p'}
+        onVideoCreated={loadHistory}
+      />
+
+      <MyVideos
+        videos={history}
+        onOpenVideo={(v) =>
+          setPreview({
+            title: v.title,
+            prompt: v.prompt,
+            voice: v.voice,
+            format: v.format,
+            quality: v.quality,
+            imageUrl: v.image_url,
+          })
+        }
+      />
+
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        onNewVideo={() => setChatKey((k) => k + 1)}
+        onShowPricing={() => setShowPricing(true)}
+        onShowSettings={() => setShowSettings(true)}
+        history={history.map((v) => ({ id: v.id, title: v.title }))}
+        onOpenVideo={() => {}}
+      />
+      <PricingModal open={showPricing} onClose={() => setShowPricing(false)} appSettings={appSettings} />
+      <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
+      {preview && <VideoPreviewModal video={preview} onDone={() => setPreview(null)} />}
+    </div>
+  )
+}

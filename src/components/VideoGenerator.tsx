@@ -1,0 +1,221 @@
+import { useState, ChangeEvent } from 'react'
+import { Plus, Send, Mic, Music, Volume2, ImagePlus, Loader2 } from 'lucide-react'
+import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
+import { supabase } from '@/lib/supabase'
+import { useAuth } from '@/lib/auth'
+
+const IDEAS = [
+  { icon: '🖼️', label: 'Rasmni jonlantirish' },
+  { icon: '📱', label: 'Reels uchun video' },
+  { icon: '🗣️', label: 'Gapiruvchi avatar' },
+  { icon: '📣', label: 'Reklama roligi' },
+]
+
+const VOICES = [
+  { id: 'ai', label: 'Tabiiy AI ovoz', icon: Volume2 },
+  { id: 'record', label: 'Oʻz ovozimni yozish', icon: Mic },
+  { id: 'music', label: 'Ovozsiz / Musiqali', icon: Music },
+]
+
+interface VideoGeneratorProps {
+  format: string
+  quality: string
+  onVideoCreated: () => void
+}
+
+export function VideoGenerator({ format, quality, onVideoCreated }: VideoGeneratorProps) {
+  const { user, refreshSettings } = useAuth()
+  const [messages, setMessages] = useState<{ role: 'user' | 'system'; text: string }[]>([])
+  const [input, setInput] = useState('')
+  const [voice, setVoice] = useState('ai')
+  const [image, setImage] = useState<File | null>(null)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [sending, setSending] = useState(false)
+  const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
+
+  async function handleImageChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    if (!file) return
+    setImage(file)
+    setPreviewUrl(URL.createObjectURL(file))
+  }
+
+  async function handleSend(text?: string) {
+    const content = (text ?? input).trim()
+    if (!content || sending) return
+    setMessages((m) => [...m, { role: 'user', text: content }])
+    setInput('')
+    setSending(true)
+
+    const title = content.slice(0, 60)
+    const { data: inserted, error: insErr } = await supabase
+      .from('videos')
+      .insert({ title, prompt: content, voice, format, quality, status: 'processing' })
+      .select('id')
+      .single()
+
+    if (insErr || !inserted) {
+      setMessages((m) => [...m, { role: 'system', text: 'Xatolik yuz berdi. Qaytadan urinib koʻring.' }])
+      setSending(false)
+      return
+    }
+
+    let imageUrl: string | null = null
+    if (image) {
+      const path = `${user!.id}/${inserted.id}-${Date.now()}-${image.name}`
+      const { error: upErr } = await supabase.storage
+        .from('video-images')
+        .upload(path, image, { contentType: image.type })
+      if (!upErr) {
+        const { data: pub } = supabase.storage.from('video-images').getPublicUrl(path)
+        imageUrl = pub?.publicUrl ?? null
+        await supabase.from('videos').update({ image_url: imageUrl }).eq('id', inserted.id)
+      }
+    }
+
+    const { data: current } = await supabase
+      .from('users')
+      .select('credits')
+      .maybeSingle()
+    if (!current || current.credits < 5) {
+      setMessages((m) => [...m, { role: 'system', text: 'Tanga yetarli emas. "+ Tanga olish" boʻlimidan tanga sotib oling.' }])
+      await supabase.from('videos').delete().eq('id', inserted.id)
+      setSending(false)
+      return
+    }
+    const { error: decErr } = await supabase
+      .from('users')
+      .update({ credits: current.credits - 5 })
+      .eq('id', user!.id)
+      .eq('credits', current.credits)
+    if (decErr) {
+      setMessages((m) => [...m, { role: 'system', text: 'Tangani ayirishda xatolik. Qaytadan urinib koʻring.' }])
+      await supabase.from('videos').delete().eq('id', inserted.id)
+      setSending(false)
+      return
+    }
+    await refreshSettings()
+
+    setMessages((m) => [...m, { role: 'system', text: 'Video tayyorlanmoqda...' }])
+
+    setTimeout(async () => {
+      await supabase.from('videos').update({ status: 'ready' }).eq('id', inserted.id)
+      setMessages((m) => [...m, { role: 'system', text: 'Video tayyor!' }])
+      setSending(false)
+      onVideoCreated()
+      setModalVideo({ title, prompt: content, voice, format, quality, imageUrl })
+    }, 3000)
+  }
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0">
+      {messages.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-6 px-6">
+          <div className="w-20 h-20 rounded-full bg-blue-600 flex items-center justify-center shadow-xl shadow-blue-500/25">
+            <span className="text-2xl font-bold text-white tracking-tight">BA</span>
+          </div>
+          <div className="grid grid-cols-2 gap-3 w-full max-w-xs">
+            {IDEAS.map((idea) => (
+              <button
+                key={idea.label}
+                onClick={() => handleSend(idea.label + ' qilsin')}
+                className="rounded-xl bg-gray-900 border border-gray-700 hover:border-blue-500/50 px-3 py-4 text-xs font-medium text-zinc-200 transition-colors flex flex-col items-center gap-2"
+              >
+                <span className="text-xl">{idea.icon}</span>
+                {idea.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+          {messages.map((m, i) => (
+            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              <div
+                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${
+                  m.role === 'user'
+                    ? 'bg-blue-600 text-white rounded-br-sm'
+                    : 'bg-gray-900 text-zinc-200 rounded-bl-sm border border-gray-700'
+                }`}
+              >
+                {m.text}
+              </div>
+            </div>
+          ))}
+          {sending && (
+            <div className="flex justify-start">
+              <div className="bg-gray-900 border border-gray-700 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-2">
+                <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
+                <span className="text-sm text-zinc-300">Video tayyorlanmoqda...</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="px-3 pb-1">
+        <div className="flex gap-1.5 overflow-x-auto pb-2">
+          {VOICES.map((v) => {
+            const Icon = v.icon
+            const active = voice === v.id
+            return (
+              <button
+                key={v.id}
+                onClick={() => setVoice(v.id)}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  active
+                    ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40'
+                    : 'bg-gray-900 text-zinc-400 border border-gray-700 hover:border-gray-600'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {v.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {previewUrl && (
+        <div className="px-4 pb-1">
+          <div className="relative inline-block">
+            <img src={previewUrl} alt="Yuklangan rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
+            <button
+              onClick={() => {
+                setImage(null)
+                setPreviewUrl(null)
+              }}
+              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-700 hover:bg-zinc-600 flex items-center justify-center"
+            >
+              <span className="text-[10px] text-zinc-200">✕</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex items-end gap-2 px-3 pb-3 pt-1">
+        <label className="shrink-0 w-10 h-10 rounded-full bg-gray-900 hover:bg-gray-800 border border-gray-700 flex items-center justify-center cursor-pointer transition-colors">
+          <Plus className="w-5 h-5 text-zinc-300" />
+          <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
+        </label>
+        <div className="flex-1 flex items-center gap-2 rounded-2xl bg-gray-900 border border-gray-700 px-4 py-2.5 focus-within:border-blue-500/60 transition-colors">
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && handleSend()}
+            placeholder="Qanday video kerak? Oʻzbekcha yozing..."
+            className="flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
+          />
+          <ImagePlus className="w-4 h-4 text-zinc-600" />
+        </div>
+        <button
+          onClick={() => handleSend()}
+          disabled={!input.trim() || sending}
+          className="shrink-0 w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center transition-colors"
+        >
+          <Send className="w-4.5 h-4.5 text-white" />
+        </button>
+      </div>
+    </div>
+  )
+}
