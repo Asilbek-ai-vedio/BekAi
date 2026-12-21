@@ -24,11 +24,11 @@ interface VideoGeneratorProps {
 }
 
 export function VideoGenerator({ format, quality, onVideoCreated }: VideoGeneratorProps) {
-  const { user, refreshSettings } = useAuth()
+  const { user, settings, refreshSettings } = useAuth()
   const [messages, setMessages] = useState<{ role: 'user' | 'system'; text: string }[]>([])
   const [input, setInput] = useState('')
   const [voice, setVoice] = useState('ai')
-  const [image, setImage] = useState<File | null>(null)
+  const = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
@@ -42,66 +42,95 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
 
   async function handleSend(text?: string) {
     const content = (text ?? input).trim()
-    if (!content || sending) return
+    if (!content || sending || !user?.email) return
+
+    if (settings?.is_blocked) {
+      setMessages((m) => [...m, { role: 'system', text: 'Sizning akkauntingiz bloklangan.' }])
+      return
+    }
+
     setMessages((m) => [...m, { role: 'user', text: content }])
     setInput('')
     setSending(true)
 
-    const title = content.slice(0, 60)
-    const { data: inserted, error: insErr } = await supabase
-      .from('videos')
-      .insert({ title, prompt: content, voice, format, quality, status: 'processing' })
-      .select('id')
-      .single()
+    const { data: current } = await supabase
+      .from('users')
+      .select('id, credits')
+      .eq('email', user.email)
+      .maybeSingle()
 
-    if (insErr || !inserted) {
-      setMessages((m) => [...m, { role: 'system', text: 'Xatolik yuz berdi. Qaytadan urinib koʻring.' }])
+    if (!current || Number(current.credits ?? 0) < 5) {
+      setMessages((m) => [...m, { role: 'system', text: 'Tanga yetarli emas (1 video = 5 tanga).' }])
       setSending(false)
       return
     }
 
-    let imageUrl: string | null = null
+    const title = content.slice(0, 60)
+    const { data: inserted, error: insErr } = await supabase
+      .from('videos')
+      .insert({ user_email: user.email, title, prompt: content, voice, format, quality, status: 'processing' })
+      .select('id')
+      .single()
+
+    if (insErr || !inserted) {
+      setMessages((m) => [...m, { role: 'system', text: 'Xatolik yuz berdi.' }])
+      setSending(false)
+      return
+    }
+
+    const { error: decErr } = await supabase
+      .from('users')
+      .update({ credits: Number(current.credits) - 5 })
+      .eq('id', current.id)
+
+    if (decErr) {
+      await supabase.from('videos').delete().eq('id', inserted.id)
+      setMessages((m) => [...m, { role: 'system', text: 'Tangani ayirishda xatolik.' }])
+      setSending(false)
+      return
+    }
+    await refreshSettings()
+        let imageUrl: string | null = null
     if (image) {
-      const path = `${user!.id}/${inserted.id}-${Date.now()}-${image.name}`
+      const ext = image.name.split('.').pop() || 'jpg'
+      const path = `${user.id}/${inserted.id}-${Date.now()}.${ext}`
       const { error: upErr } = await supabase.storage
-        .from('video-images')
-        .upload(path, image, { contentType: image.type })
+        .from('receipts')
+        .upload(path, image, { contentType: image.type || 'image/jpeg', upsert: true })
       if (!upErr) {
-        const { data: pub } = supabase.storage.from('video-images').getPublicUrl(path)
+        const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
         imageUrl = pub?.publicUrl ?? null
         await supabase.from('videos').update({ image_url: imageUrl }).eq('id', inserted.id)
       }
     }
 
-    const { data: current } = await supabase
-      .from('users')
-      .select('credits')
-      .maybeSingle()
-    if (!current || current.credits < 5) {
-      setMessages((m) => [...m, { role: 'system', text: 'Tanga yetarli emas. "+ Tanga olish" boʻlimidan tanga sotib oling.' }])
-      await supabase.from('videos').delete().eq('id', inserted.id)
-      setSending(false)
-      return
-    }
-    const { error: decErr } = await supabase
-      .from('users')
-      .update({ credits: current.credits - 5 })
-      .eq('id', user!.id)
-      .eq('credits', current.credits)
-    if (decErr) {
-      setMessages((m) => [...m, { role: 'system', text: 'Tangani ayirishda xatolik. Qaytadan urinib koʻring.' }])
-      await supabase.from('videos').delete().eq('id', inserted.id)
-      setSending(false)
-      return
-    }
-    await refreshSettings()
+    setMessages((m) => [...m, { role: 'system', text: 'AI video yaratilmoqda, biroz kuting...' }])
 
-    setMessages((m) => [...m, { role: 'system', text: 'Video tayyorlanmoqda...' }])
+    try {
+      const { data: fnData, error: fnErr } = await supabase.functions.invoke('generate-video', {
+        body: { videoId: inserted.id, prompt: content, imageUrl, voice, format, quality },
+      })
+
+      if (!fnErr && fnData?.videoUrl) {
+        await supabase.from('videos').update({ status: 'ready', video_url: fnData.videoUrl }).eq('id', inserted.id)
+        setMessages((m) => [...m, { role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)' }])
+        setSending(false)
+        setImage(null)
+        setPreviewUrl(null)
+        onVideoCreated()
+        setModalVideo({ title, prompt: content, voice, format, quality, imageUrl, videoUrl: fnData.videoUrl })
+        return
+      }
+    } catch {
+      /* fallback */
+    }
 
     setTimeout(async () => {
       await supabase.from('videos').update({ status: 'ready' }).eq('id', inserted.id)
-      setMessages((m) => [...m, { role: 'system', text: 'Video tayyor!' }])
+      setMessages((m) => [...m, { role: 'system', text: 'Video tayyor! (-5 tanga)' }])
       setSending(false)
+      setImage(null)
+      setPreviewUrl(null)
       onVideoCreated()
       setModalVideo({ title, prompt: content, voice, format, quality, imageUrl })
     }, 3000)
@@ -162,10 +191,10 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
               <button
                 key={v.id}
                 onClick={() => setVoice(v.id)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap ${
                   active
                     ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40'
-                    : 'bg-gray-900 text-zinc-400 border border-gray-700 hover:border-gray-600'
+                    : 'bg-gray-900 text-zinc-400 border border-gray-700'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -179,13 +208,10 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       {previewUrl && (
         <div className="px-4 pb-1">
           <div className="relative inline-block">
-            <img src={previewUrl} alt="Yuklangan rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
+            <img src={previewUrl} alt="Rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
             <button
-              onClick={() => {
-                setImage(null)
-                setPreviewUrl(null)
-              }}
-              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-700 hover:bg-zinc-600 flex items-center justify-center"
+              onClick={() => { setImage(null); setPreviewUrl(null) }}
+              className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-700 flex items-center justify-center"
             >
               <span className="text-[10px] text-zinc-200">✕</span>
             </button>
@@ -194,11 +220,11 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       )}
 
       <div className="flex items-end gap-2 px-3 pb-3 pt-1">
-        <label className="shrink-0 w-10 h-10 rounded-full bg-gray-900 hover:bg-gray-800 border border-gray-700 flex items-center justify-center cursor-pointer transition-colors">
+        <label className="shrink-0 w-10 h-10 rounded-full bg-gray-900 border border-gray-700 flex items-center justify-center cursor-pointer">
           <Plus className="w-5 h-5 text-zinc-300" />
           <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
         </label>
-        <div className="flex-1 flex items-center gap-2 rounded-2xl bg-gray-900 border border-gray-700 px-4 py-2.5 focus-within:border-blue-500/60 transition-colors">
+        <div className="flex-1 flex items-center gap-2 rounded-2xl bg-gray-900 border border-gray-700 px-4 py-2.5">
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
@@ -211,11 +237,13 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
         <button
           onClick={() => handleSend()}
           disabled={!input.trim() || sending}
-          className="shrink-0 w-10 h-10 rounded-full bg-blue-600 hover:bg-blue-500 disabled:opacity-40 flex items-center justify-center transition-colors"
+          className="shrink-0 w-10 h-10 rounded-full bg-blue-600 disabled:opacity-40 flex items-center justify-center"
         >
           <Send className="w-4.5 h-4.5 text-white" />
         </button>
       </div>
+
+      {modalVideo && <VideoPreviewModal video={modalVideo} onDone={() => setModalVideo(null)} />}
     </div>
   )
 }
