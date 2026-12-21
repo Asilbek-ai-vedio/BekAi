@@ -28,7 +28,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
   const [messages, setMessages] = useState<{ role: 'user' | 'system'; text: string }[]>([])
   const [input, setInput] = useState('')
   const [voice, setVoice] = useState('ai')
-  const = useState<File | null>(null)
+  const [photo, setPhoto] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
@@ -36,7 +36,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
   async function handleImageChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
-    setImage(file)
+    setPhoto(file)
     setPreviewUrl(URL.createObjectURL(file))
   }
 
@@ -91,12 +91,12 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
     }
     await refreshSettings()
         let imageUrl: string | null = null
-    if (image) {
-      const ext = image.name.split('.').pop() || 'jpg'
+    if (photo) {
+      const ext = photo.name.split('.').pop() || 'jpg'
       const path = `${user.id}/${inserted.id}-${Date.now()}.${ext}`
       const { error: upErr } = await supabase.storage
         .from('receipts')
-        .upload(path, image, { contentType: image.type || 'image/jpeg', upsert: true })
+        .upload(path, photo, { contentType: photo.type || 'image/jpeg', upsert: true })
       if (!upErr) {
         const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
         imageUrl = pub?.publicUrl ?? null
@@ -115,7 +115,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
         await supabase.from('videos').update({ status: 'ready', video_url: fnData.videoUrl }).eq('id', inserted.id)
         setMessages((m) => [...m, { role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)' }])
         setSending(false)
-        setImage(null)
+        setPhoto(null)
         setPreviewUrl(null)
         onVideoCreated()
         setModalVideo({ title, prompt: content, voice, format, quality, imageUrl, videoUrl: fnData.videoUrl })
@@ -129,7 +129,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       await supabase.from('videos').update({ status: 'ready' }).eq('id', inserted.id)
       setMessages((m) => [...m, { role: 'system', text: 'Video tayyor! (-5 tanga)' }])
       setSending(false)
-      setImage(null)
+      setPhoto(null)
       setPreviewUrl(null)
       onVideoCreated()
       setModalVideo({ title, prompt: content, voice, format, quality, imageUrl })
@@ -210,7 +210,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
           <div className="relative inline-block">
             <img src={previewUrl} alt="Rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
             <button
-              onClick={() => { setImage(null); setPreviewUrl(null) }}
+              onClick={() => { setPhoto(null); setPreviewUrl(null) }}
               className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-700 flex items-center justify-center"
             >
               <span className="text-[10px] text-zinc-200">✕</span>
