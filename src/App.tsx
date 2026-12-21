@@ -6,7 +6,11 @@ import AuthScreen from '@/components/AuthScreen'
 import { Sidebar } from '@/components/Sidebar'
 import { VideoGenerator } from '@/components/VideoGenerator'
 import { MyVideos } from '@/components/MyVideos'
-import { NotificationsBell, fetchNotifications } from '@/components/NotificationsBell'
+import {
+  NotificationsBell,
+  NotificationsFullPage,
+  fetchNotifications,
+} from '@/components/NotificationsBell'
 import { PricingModal } from '@/components/PricingModal'
 import { SettingsModal } from '@/components/SettingsModal'
 import { VideoPreviewModal, PreviewVideo } from '@/components/VideoPreviewModal'
@@ -139,6 +143,7 @@ export default function App() {
       />
       <PricingModal open={showPricing} onClose={() => setShowPricing(false)} appSettings={appSettings} />
       <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
+      <NotificationsFullPage open={showNotif} onClose={() => setShowNotif(false)} items={notifications} />
       {preview && <VideoPreviewModal video={preview} onDone={() => setPreview(null)} />}
     </div>
   )
