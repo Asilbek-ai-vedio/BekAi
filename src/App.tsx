@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Menu, Plus, Clapperboard } from 'lucide-react'
+import { Menu, Plus, Clapperboard, MessageSquare } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { supabase, VideoRow, NotificationRow, AppSettingsRow } from '@/lib/supabase'
 import AuthScreen from '@/components/AuthScreen'
 import { Sidebar } from '@/components/Sidebar'
 import { VideoGenerator } from '@/components/VideoGenerator'
+import { AIChat } from '@/components/AIChat'
 import { MyVideos } from '@/components/MyVideos'
 import {
   NotificationsBell,
@@ -13,15 +14,20 @@ import {
 } from '@/components/NotificationsBell'
 import { PricingModal } from '@/components/PricingModal'
 import { SettingsModal } from '@/components/SettingsModal'
+import { HelpModal } from '@/components/HelpModal'
+import { SupportChatModal } from '@/components/SupportChatModal'
 import { VideoPreviewModal, PreviewVideo } from '@/components/VideoPreviewModal'
 
 export default function App() {
   const { session, settings, loading, user, refreshSettings } = useAuth()
+  const [tab, setTab] = useState<'video' | 'chat'>('video')
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [showPricing, setShowPricing] = useState(() => {
     try { return sessionStorage.getItem('bek-pricing-open') === '1' } catch { return false }
   })
   const [showSettings, setShowSettings] = useState(false)
+  const [showHelp, setShowHelp] = useState(false)
+  const [showSupportChat, setShowSupportChat] = useState(false)
   const [showNotif, setShowNotif] = useState(false)
   const [history, setHistory] = useState<VideoRow[]>([])
   const [notifications, setNotifications] = useState<NotificationRow[]>([])
@@ -143,33 +149,58 @@ export default function App() {
           <button
             onClick={() => setChatKey((k) => k + 1)}
             className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 flex items-center justify-center transition-colors"
-            aria-label="Yangi video"
+            aria-label="Yangi"
           >
             <Plus className="w-5 h-5 text-white" />
           </button>
         </div>
       </header>
 
-      <VideoGenerator
-        key={chatKey}
-        format={settings?.video_format ?? '9:16'}
-        quality={settings?.video_quality ?? '1080p'}
-        onVideoCreated={loadHistory}
-      />
+      <div className="grid grid-cols-2 gap-1.5 px-3 py-2 bg-gray-950 border-b border-gray-800/80">
+        <button
+          onClick={() => setTab('video')}
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition ${
+            tab === 'video' ? 'bg-blue-600 text-white' : 'bg-gray-900 text-zinc-400'
+          }`}
+        >
+          <Clapperboard className="w-3.5 h-3.5" /> Video yaratish
+        </button>
+        <button
+          onClick={() => setTab('chat')}
+          className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold transition ${
+            tab === 'chat' ? 'bg-blue-600 text-white' : 'bg-gray-900 text-zinc-400'
+          }`}
+        >
+          <MessageSquare className="w-3.5 h-3.5" /> AI Maslahatchi
+        </button>
+      </div>
 
-      <MyVideos
-        videos={history}
-        onOpenVideo={(v) =>
-          setPreview({
-            title: v.title,
-            prompt: v.prompt,
-            voice: v.voice,
-            format: v.format,
-            quality: v.quality,
-            imageUrl: v.image_url,
-          })
-        }
-      />
+      {tab === 'video' ? (
+        <>
+          <VideoGenerator
+            key={chatKey}
+            format={settings?.video_format ?? '9:16'}
+            quality={settings?.video_quality ?? '1080p'}
+            onVideoCreated={loadHistory}
+          />
+          <MyVideos
+            videos={history}
+            onOpenVideo={(v) =>
+              setPreview({
+                title: v.title,
+                prompt: v.prompt,
+                voice: v.voice,
+                format: v.format,
+                quality: v.quality,
+                imageUrl: v.image_url,
+                videoUrl: v.video_url,
+              })
+            }
+          />
+        </>
+      ) : (
+        <AIChat key={chatKey} onOpenPricing={openPricing} />
+      )}
 
       <Sidebar
         open={sidebarOpen}
@@ -177,11 +208,19 @@ export default function App() {
         onNewVideo={() => setChatKey((k) => k + 1)}
         onShowPricing={openPricing}
         onShowSettings={() => setShowSettings(true)}
+        onShowHelp={() => setShowHelp(true)}
+        onShowChat={() => setShowSupportChat(true)}
         history={history.map((v) => ({ id: v.id, title: v.title }))}
         onOpenVideo={() => {}}
       />
       <PricingModal open={showPricing} onClose={closePricing} appSettings={appSettings} />
       <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
+      <HelpModal
+        open={showHelp}
+        onClose={() => setShowHelp(false)}
+        onOpenChat={() => setShowSupportChat(true)}
+      />
+      <SupportChatModal open={showSupportChat} onClose={() => setShowSupportChat(false)} />
       <NotificationsFullPage open={showNotif} onClose={() => setShowNotif(false)} items={notifications} />
       {preview && <VideoPreviewModal video={preview} onDone={() => setPreview(null)} />}
     </div>
