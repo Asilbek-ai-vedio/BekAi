@@ -1,4 +1,4 @@
-import { CreditCard, Settings, LogOut, Plus } from 'lucide-react'
+import { CreditCard, Settings, LogOut, Plus, HelpCircle, MessageCircle } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 
 interface SidebarProps {
@@ -7,11 +7,23 @@ interface SidebarProps {
   onNewVideo: () => void
   onShowPricing: () => void
   onShowSettings: () => void
+  onShowHelp: () => void
+  onShowChat: () => void
   history: { id: string; title: string }[]
   onOpenVideo: (id: string) => void
 }
 
-export function Sidebar({ open, onClose, onNewVideo, onShowPricing, onShowSettings, history, onOpenVideo }: SidebarProps) {
+export function Sidebar({
+  open,
+  onClose,
+  onNewVideo,
+  onShowPricing,
+  onShowSettings,
+  onShowHelp,
+  onShowChat,
+  history,
+  onOpenVideo,
+}: SidebarProps) {
   const { user, signOut } = useAuth()
   const name = user?.user_metadata?.display_name || user?.email?.split('@')[0] || 'Foydalanuvchi'
   const email = user?.email ?? ''
@@ -73,6 +85,26 @@ export function Sidebar({ open, onClose, onNewVideo, onShowPricing, onShowSettin
           >
             <CreditCard className="w-4.5 h-4.5 text-blue-400" />
             + Tanga olish
+          </button>
+          <button
+            onClick={() => {
+              onShowHelp()
+              onClose()
+            }}
+            className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-300 hover:bg-gray-800 hover:text-zinc-100 transition-colors"
+          >
+            <HelpCircle className="w-4.5 h-4.5 text-emerald-400" />
+            Yordam va Qoʻllanma
+          </button>
+          <button
+            onClick={() => {
+              onShowChat()
+              onClose()
+            }}
+            className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-300 hover:bg-gray-800 hover:text-zinc-100 transition-colors"
+          >
+            <MessageCircle className="w-4.5 h-4.5 text-sky-400" />
+            Admin bilan chat
           </button>
           <button
             onClick={() => {
