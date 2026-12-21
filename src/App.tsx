@@ -16,9 +16,11 @@ import { SettingsModal } from '@/components/SettingsModal'
 import { VideoPreviewModal, PreviewVideo } from '@/components/VideoPreviewModal'
 
 export default function App() {
-  const { session, settings, loading, user } = useAuth()
+  const { session, settings, loading, user, refreshSettings } = useAuth()
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [showPricing, setShowPricing] = useState(false)
+  const [showPricing, setShowPricing] = useState(() => {
+    try { return sessionStorage.getItem('bek-pricing-open') === '1' } catch { return false }
+  })
   const [showSettings, setShowSettings] = useState(false)
   const [showNotif, setShowNotif] = useState(false)
   const [history, setHistory] = useState<VideoRow[]>([])
@@ -26,6 +28,16 @@ export default function App() {
   const [appSettings, setAppSettings] = useState<AppSettingsRow | null>(null)
   const [chatKey, setChatKey] = useState(0)
   const [preview, setPreview] = useState<PreviewVideo | null>(null)
+
+  const openPricing = () => {
+    setShowPricing(true)
+    try { sessionStorage.setItem('bek-pricing-open', '1') } catch { /* ignore */ }
+  }
+
+  const closePricing = () => {
+    setShowPricing(false)
+    try { sessionStorage.removeItem('bek-pricing-open') } catch { /* ignore */ }
+  }
 
   const loadHistory = useCallback(async () => {
     if (!user) return
@@ -56,6 +68,17 @@ export default function App() {
     loadHistory()
     loadNotifications()
     loadCardSettings()
+    refreshSettings()
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSettings()
+        loadNotifications()
+        loadCardSettings()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    window.addEventListener('focus', onVisible)
 
     const channel = supabase
       .channel('bek-ai-live-updates')
@@ -68,9 +91,11 @@ export default function App() {
       .subscribe()
 
     return () => {
+      document.removeEventListener('visibilitychange', onVisible)
+      window.removeEventListener('focus', onVisible)
       supabase.removeChannel(channel)
     }
-  }, [user, loadHistory, loadNotifications, loadCardSettings])
+  }, [user, loadHistory, loadNotifications, loadCardSettings, refreshSettings])
 
   if (loading) {
     return (
@@ -107,10 +132,13 @@ export default function App() {
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1 rounded-full bg-gray-800 border border-gray-700 px-2.5 py-1.5">
+          <button
+            onClick={openPricing}
+            className="flex items-center gap-1 rounded-full bg-gray-800 border border-gray-700 px-2.5 py-1.5"
+          >
             <Clapperboard className="w-3.5 h-3.5 text-amber-400" />
             <span className="text-xs font-semibold text-zinc-100">{settings?.credits ?? 0}</span>
-          </div>
+          </button>
           <NotificationsBell open={showNotif} onOpenChange={setShowNotif} items={notifications} />
           <button
             onClick={() => setChatKey((k) => k + 1)}
@@ -147,12 +175,12 @@ export default function App() {
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         onNewVideo={() => setChatKey((k) => k + 1)}
-        onShowPricing={() => setShowPricing(true)}
+        onShowPricing={openPricing}
         onShowSettings={() => setShowSettings(true)}
         history={history.map((v) => ({ id: v.id, title: v.title }))}
         onOpenVideo={() => {}}
       />
-      <PricingModal open={showPricing} onClose={() => setShowPricing(false)} appSettings={appSettings} />
+      <PricingModal open={showPricing} onClose={closePricing} appSettings={appSettings} />
       <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
       <NotificationsFullPage open={showNotif} onClose={() => setShowNotif(false)} items={notifications} />
       {preview && <VideoPreviewModal video={preview} onDone={() => setPreview(null)} />}
