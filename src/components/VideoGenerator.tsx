@@ -1,5 +1,5 @@
 import { useState, useRef, ChangeEvent } from 'react'
-import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Loader2, Trash2 } from 'lucide-react'
+import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Loader2, Trash2, Film } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
@@ -8,7 +8,7 @@ const IDEAS = [
   { icon: '🖼️', label: 'Rasmni jonlantirish' },
   { icon: '📱', label: 'Reels uchun video' },
   { icon: '🗣️', label: 'Gapiruvchi avatar' },
-  { icon: '📣', label: 'Reklama roligi' },
+  { icon: '🎙️', label: 'Videoni dublyaj qilish' },
 ]
 
 const VOICES = [
@@ -28,7 +28,8 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
   const [messages, setMessages] = useState<{ role: 'user' | 'system'; text: string }[]>([])
   const [input, setInput] = useState('')
   const [voice, setVoice] = useState('ai')
-  const [photo, setPhoto] = useState<File | null>(null)
+  const [mediaFile, setMediaFile] = useState<File | null>(null)
+  const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
@@ -78,14 +79,15 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
     }
   }
 
-  async function handleImageChange(e: ChangeEvent<HTMLInputElement>) {
+  function handleMediaChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
-    setPhoto(file)
+    setMediaFile(file)
+    setMediaType(file.type.startsWith('video/') ? 'video' : 'image')
     setPreviewUrl(URL.createObjectURL(file))
   }
     async function handleSend(text?: string) {
-    const content = (text ?? input).trim()
+    const content = (text ?? input).trim() || (mediaType === 'video' && audioBlob ? 'Videoni dublyaj qilish' : '')
     if (!content || sending || !user?.email) return
 
     if (settings?.is_blocked) {
@@ -136,16 +138,21 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
     await refreshSettings()
 
     let imageUrl: string | null = null
-    if (photo) {
-      const ext = photo.name.split('.').pop() || 'jpg'
+    let sourceVideoUrl: string | null = null
+    if (mediaFile) {
+      const ext = mediaFile.name.split('.').pop() || (mediaType === 'video' ? 'mp4' : 'jpg')
       const path = `${user.id}/${inserted.id}-${Date.now()}.${ext}`
       const { error: upErr } = await supabase.storage
         .from('receipts')
-        .upload(path, photo, { contentType: photo.type || 'image/jpeg', upsert: true })
+        .upload(path, mediaFile, { contentType: mediaFile.type || 'application/octet-stream', upsert: true })
       if (!upErr) {
         const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
-        imageUrl = pub?.publicUrl ?? null
-        await supabase.from('videos').update({ image_url: imageUrl }).eq('id', inserted.id)
+        if (mediaType === 'video') {
+          sourceVideoUrl = pub?.publicUrl ?? null
+        } else {
+          imageUrl = pub?.publicUrl ?? null
+          await supabase.from('videos').update({ image_url: imageUrl }).eq('id', inserted.id)
+        }
       }
     }
 
@@ -161,18 +168,19 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       }
     }
 
-    setMessages((m) => [...m, { role: 'system', text: 'AI video yaratilmoqda, biroz kuting...' }])
+    setMessages((m) => [...m, { role: 'system', text: 'AI video tayyorlanmoqda, biroz kuting...' }])
 
     try {
       const { data: fnData, error: fnErr } = await supabase.functions.invoke('generate-video', {
-        body: { videoId: inserted.id, prompt: content, imageUrl, voiceUrl, voice, format, quality },
+        body: { videoId: inserted.id, prompt: content, imageUrl, sourceVideoUrl, voiceUrl, voice, format, quality },
       })
 
       if (!fnErr && fnData?.videoUrl) {
         await supabase.from('videos').update({ status: 'ready', video_url: fnData.videoUrl }).eq('id', inserted.id)
         setMessages((m) => [...m, { role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)' }])
         setSending(false)
-        setPhoto(null)
+        setMediaFile(null)
+        setMediaType(null)
         setPreviewUrl(null)
         setAudioBlob(null)
         setAudioUrl(null)
@@ -188,7 +196,8 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       await supabase.from('videos').update({ status: 'ready' }).eq('id', inserted.id)
       setMessages((m) => [...m, { role: 'system', text: 'Video tayyor! (-5 tanga)' }])
       setSending(false)
-      setPhoto(null)
+      setMediaFile(null)
+      setMediaType(null)
       setPreviewUrl(null)
       setAudioBlob(null)
       setAudioUrl(null)
@@ -196,8 +205,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       setModalVideo({ title, prompt: content, voice, format, quality, imageUrl })
     }, 3000)
   }
-
-  return (
+    return (
     <div className="flex flex-col flex-1 min-h-0">
       {messages.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-6 px-6">
@@ -285,9 +293,13 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       {previewUrl && (
         <div className="px-4 pb-1">
           <div className="relative inline-block">
-            <img src={previewUrl} alt="Rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
+            {mediaType === 'video' ? (
+              <video src={previewUrl} className="w-16 h-16 rounded-lg object-cover border border-blue-500/50" muted />
+            ) : (
+              <img src={previewUrl} alt="Rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
+            )}
             <button
-              onClick={() => { setPhoto(null); setPreviewUrl(null) }}
+              onClick={() => { setMediaFile(null); setMediaType(null); setPreviewUrl(null) }}
               className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-700 flex items-center justify-center"
             >
               <span className="text-[10px] text-zinc-200">✕</span>
@@ -297,23 +309,23 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       )}
 
       <div className="flex items-end gap-2 px-3 pb-3 pt-1">
-        <label className="shrink-0 w-10 h-10 rounded-full bg-gray-900 border border-gray-700 flex items-center justify-center cursor-pointer">
+        <label className="shrink-0 w-10 h-10 rounded-full bg-gray-900 border border-gray-700 flex items-center justify-center cursor-pointer" title="Rasm yoki video yuklash">
           <Plus className="w-5 h-5 text-zinc-300" />
-          <input type="file" accept="image/*" className="hidden" onChange={handleImageChange} />
+          <input type="file" accept="image/*,video/*" className="hidden" onChange={handleMediaChange} />
         </label>
         <div className="flex-1 flex items-center gap-2 rounded-2xl bg-gray-900 border border-gray-700 px-4 py-2.5">
           <input
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder="Qanday video kerak? Oʻzbekcha yozing..."
+            placeholder="Matn yozing yoki video/rasm yuklang..."
             className="flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
           />
-          <ImagePlus className="w-4 h-4 text-zinc-600" />
+          {mediaType === 'video' ? <Film className="w-4 h-4 text-blue-400" /> : <ImagePlus className="w-4 h-4 text-zinc-600" />}
         </div>
         <button
           onClick={() => handleSend()}
-          disabled={!input.trim() || sending}
+          disabled={(!input.trim() && !(mediaType === 'video' && audioBlob)) || sending}
           className="shrink-0 w-10 h-10 rounded-full bg-blue-600 disabled:opacity-40 flex items-center justify-center"
         >
           <Send className="w-4.5 h-4.5 text-white" />
