@@ -35,7 +35,7 @@ export default function App() {
 
   const loadNotifications = useCallback(async () => {
     if (!user) return
-    setNotifications(await fetchNotifications())
+    setNotifications(await fetchNotifications(user.email))
   }, [user])
 
   useEffect(() => {
@@ -49,6 +49,12 @@ export default function App() {
       .then(({ data }) => {
         if (data) setAppSettings(data as AppSettingsRow)
       })
+
+    const interval = setInterval(() => {
+      loadNotifications()
+    }, 15000)
+
+    return () => clearInterval(interval)
   }, [loadHistory, loadNotifications])
 
   if (loading) {
