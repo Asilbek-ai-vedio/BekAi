@@ -33,7 +33,7 @@ export default function App() {
       .from('videos')
       .select('id, title, prompt, image_url, voice, format, quality, video_url, status, created_at')
       .order('created_at', { ascending: false })
-      .limit(50)
+      .limit(30)
     if (data) setHistory(data as VideoRow[])
   }, [user])
 
@@ -42,24 +42,35 @@ export default function App() {
     setNotifications(await fetchNotifications(user.email))
   }, [user])
 
-  useEffect(() => {
-    loadHistory()
-    loadNotifications()
-    supabase
+  const loadCardSettings = useCallback(async () => {
+    const { data } = await supabase
       .from('settings')
       .select('id, card_number, card_holder, support_username')
       .eq('id', 1)
       .maybeSingle()
-      .then(({ data }) => {
-        if (data) setAppSettings(data as AppSettingsRow)
+    if (data) setAppSettings(data as AppSettingsRow)
+  }, [])
+
+  useEffect(() => {
+    if (!user) return
+    loadHistory()
+    loadNotifications()
+    loadCardSettings()
+
+    const channel = supabase
+      .channel('bek-ai-live-updates')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+        loadNotifications()
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'settings' }, () => {
+        loadCardSettings()
+      })
+      .subscribe()
 
-    const interval = setInterval(() => {
-      loadNotifications()
-    }, 15000)
-
-    return () => clearInterval(interval)
-  }, [loadHistory, loadNotifications])
+    return () => {
+      supabase.removeChannel(channel)
+    }
+  }, [user, loadHistory, loadNotifications, loadCardSettings])
 
   if (loading) {
     return (
