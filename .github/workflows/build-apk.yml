@@ -27,10 +27,17 @@ jobs:
           npm install --legacy-peer-deps
           npm run build
 
-      - name: Add Android and Build APK
+      - name: Add Android, Set Icon and Build APK
         run: |
           npx cap add android
           npx cap sync android
+          if [ -f "icon.png" ]; then
+            for dir in android/app/src/main/res/mipmap-*; do
+              cp -f icon.png "$dir/ic_launcher.png"
+              cp -f icon.png "$dir/ic_launcher_round.png"
+              cp -f icon.png "$dir/ic_launcher_foreground.png"
+            done
+          fi
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
