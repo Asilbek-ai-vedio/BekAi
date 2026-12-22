@@ -23,9 +23,16 @@ interface VideoGeneratorProps {
   onVideoCreated: () => void
 }
 
+interface ChatItem {
+  role: 'user' | 'system'
+  text: string
+  media?: string | null
+  mediaKind?: 'image' | 'video' | null
+}
+
 export function VideoGenerator({ format, quality, onVideoCreated }: VideoGeneratorProps) {
   const { user, settings, refreshSettings } = useAuth()
-  const [messages, setMessages] = useState<{ role: 'user' | 'system'; text: string }[]>([])
+  const [messages, setMessages] = useState<ChatItem[]>([])
   const [input, setInput] = useState('')
   const [voice, setVoice] = useState('ai')
   const [mediaFile, setMediaFile] = useState<File | null>(null)
@@ -95,8 +102,15 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       return
     }
 
-    setMessages((m) => [...m, { role: 'user', text: content }])
+    const currentPreview = previewUrl
+    const currentKind = mediaType
+    const currentFile = mediaFile
+
+    setMessages((m) => [...m, { role: 'user', text: content, media: currentPreview, mediaKind: currentKind }])
     setInput('')
+    setMediaFile(null)
+    setMediaType(null)
+    setPreviewUrl(null)
     setSending(true)
 
     const { data: current } = await supabase
@@ -139,15 +153,15 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
 
     let imageUrl: string | null = null
     let sourceVideoUrl: string | null = null
-    if (mediaFile) {
-      const ext = mediaFile.name.split('.').pop() || (mediaType === 'video' ? 'mp4' : 'jpg')
+    if (currentFile) {
+      const ext = currentFile.name.split('.').pop() || (currentKind === 'video' ? 'mp4' : 'jpg')
       const path = `${user.id}/${inserted.id}-${Date.now()}.${ext}`
       const { error: upErr } = await supabase.storage
         .from('receipts')
-        .upload(path, mediaFile, { contentType: mediaFile.type || 'application/octet-stream', upsert: true })
+        .upload(path, currentFile, { contentType: currentFile.type || 'application/octet-stream', upsert: true })
       if (!upErr) {
         const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
-        if (mediaType === 'video') {
+        if (currentKind === 'video') {
           sourceVideoUrl = pub?.publicUrl ?? null
         } else {
           imageUrl = pub?.publicUrl ?? null
@@ -179,9 +193,6 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
         await supabase.from('videos').update({ status: 'ready', video_url: fnData.videoUrl }).eq('id', inserted.id)
         setMessages((m) => [...m, { role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)' }])
         setSending(false)
-        setMediaFile(null)
-        setMediaType(null)
-        setPreviewUrl(null)
         setAudioBlob(null)
         setAudioUrl(null)
         onVideoCreated()
@@ -196,9 +207,6 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       await supabase.from('videos').update({ status: 'ready' }).eq('id', inserted.id)
       setMessages((m) => [...m, { role: 'system', text: 'Video tayyor! (-5 tanga)' }])
       setSending(false)
-      setMediaFile(null)
-      setMediaType(null)
-      setPreviewUrl(null)
       setAudioBlob(null)
       setAudioUrl(null)
       onVideoCreated()
@@ -236,6 +244,15 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
                     : 'bg-gray-900 text-zinc-200 rounded-bl-sm border border-gray-700'
                 }`}
               >
+                {m.media && (
+                  <div className="mb-2">
+                    {m.mediaKind === 'video' ? (
+                      <video src={m.media} className="max-h-44 rounded-lg object-cover" controls />
+                    ) : (
+                      <img src={m.media} alt="Yuklangan rasm" className="max-h-44 rounded-lg object-cover" />
+                    )}
+                  </div>
+                )}
                 {m.text}
               </div>
             </div>
