@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Menu, Plus, Clapperboard, MessageSquare } from 'lucide-react'
+import { Menu, Plus, Clapperboard, MessageSquare, BellRing } from 'lucide-react'
 import { useAuth } from '@/lib/auth'
 import { supabase, VideoRow, NotificationRow, AppSettingsRow } from '@/lib/supabase'
+import { showSystemBanner } from '@/lib/notifySound'
 import AuthScreen from '@/components/AuthScreen'
 import { Sidebar } from '@/components/Sidebar'
 import { VideoGenerator } from '@/components/VideoGenerator'
 import { AIChat } from '@/components/AIChat'
-import { MyVideos } from '@/components/MyVideos'
 import {
   NotificationsBell,
   NotificationsFullPage,
@@ -34,6 +34,12 @@ export default function App() {
   const [appSettings, setAppSettings] = useState<AppSettingsRow | null>(null)
   const [chatKey, setChatKey] = useState(0)
   const [preview, setPreview] = useState<PreviewVideo | null>(null)
+  const [banner, setBanner] = useState<{ title: string; text: string; type: 'success' | 'error' } | null>(null)
+
+  const triggerBanner = useCallback((title: string, text: string, type: 'success' | 'error' = 'success') => {
+    setBanner({ title, text, type })
+    setTimeout(() => setBanner(null), 4500)
+  }, [])
 
   const openPricing = () => {
     setShowPricing(true)
@@ -88,8 +94,13 @@ export default function App() {
 
     const channel = supabase
       .channel('bek-ai-live-updates')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'notifications' }, () => {
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
+        const row = payload.new as NotificationRow
         loadNotifications()
+        if (row && (row.is_all || row.user_email === user.email)) {
+          showSystemBanner(row.title || 'Yangi xabar', row.message || '')
+          triggerBanner(row.title || 'Yangi xabar', row.message || '', 'success')
+        }
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'settings' }, () => {
         loadCardSettings()
@@ -101,7 +112,7 @@ export default function App() {
       window.removeEventListener('focus', onVisible)
       supabase.removeChannel(channel)
     }
-  }, [user, loadHistory, loadNotifications, loadCardSettings, refreshSettings])
+  }, [user, loadHistory, loadNotifications, loadCardSettings, refreshSettings, triggerBanner])
 
   if (loading) {
     return (
@@ -112,9 +123,27 @@ export default function App() {
   }
 
   if (!session) return <AuthScreen />
+    return (
+    <div className="app-shell flex flex-col relative">
+      {banner && (
+        <div
+          onClick={() => setBanner(null)}
+          className={`fixed top-3 left-3 right-3 z-50 rounded-2xl border p-3.5 shadow-2xl backdrop-blur flex items-start gap-3 cursor-pointer ${
+            banner.type === 'error'
+              ? 'bg-red-950/95 border-red-500/50 text-red-100'
+              : 'bg-gray-900/95 border-blue-500/50 text-white'
+          }`}
+        >
+          <div className="w-8 h-8 rounded-full bg-blue-600/25 flex items-center justify-center shrink-0 mt-0.5">
+            <BellRing className="w-4 h-4 text-blue-400" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold truncate">{banner.title}</p>
+            <p className="text-[11px] text-zinc-300 line-clamp-2 mt-0.5">{banner.text}</p>
+          </div>
+        </div>
+      )}
 
-  return (
-    <div className="app-shell flex flex-col">
       <header className="flex items-center justify-between px-4 py-3 border-b border-gray-800 bg-gray-900/80 backdrop-blur">
         <button
           onClick={() => setSidebarOpen(true)}
@@ -149,7 +178,7 @@ export default function App() {
           <button
             onClick={() => setChatKey((k) => k + 1)}
             className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 flex items-center justify-center transition-colors"
-            aria-label="Yangi"
+            aria-label="Yangi chat"
           >
             <Plus className="w-5 h-5 text-white" />
           </button>
@@ -176,27 +205,13 @@ export default function App() {
       </div>
 
       {tab === 'video' ? (
-        <>
-          <VideoGenerator
-            key={chatKey}
-            format={settings?.video_format ?? '9:16'}
-            quality={settings?.video_quality ?? '1080p'}
-            onVideoCreated={loadHistory}
-          />
-          <MyVideos
-            videos={history}
-            onOpenVideo={(v) =>
-              setPreview({
-                title: v.title,
-                prompt: v.prompt,
-                voice: v.voice,
-                format: v.format,
-                quality: v.quality,
-                imageUrl: v.image_url,
-              })
-            }
-          />
-        </>
+        <VideoGenerator
+          sessionKey={chatKey}
+          format={settings?.video_format ?? '9:16'}
+          quality={settings?.video_quality ?? '1080p'}
+          onVideoCreated={loadHistory}
+          onToast={triggerBanner}
+        />
       ) : (
         <AIChat key={chatKey} onOpenPricing={openPricing} />
       )}
@@ -209,8 +224,21 @@ export default function App() {
         onShowSettings={() => setShowSettings(true)}
         onShowHelp={() => setShowHelp(true)}
         onShowChat={() => setShowSupportChat(true)}
-        history={history.map((v) => ({ id: v.id, title: v.title }))}
-        onOpenVideo={() => {}}
+        history={history.map((v) => ({ id: v.id, title: v.title || v.prompt }))}
+        onOpenVideo={(id) => {
+          const found = history.find((v) => v.id === id)
+          if (found) {
+            setPreview({
+              title: found.title || found.prompt,
+              prompt: found.prompt,
+              voice: found.voice,
+              format: found.format,
+              quality: found.quality,
+              imageUrl: found.image_url,
+              videoUrl: (found as VideoRow & { video_url?: string | null }).video_url,
+            })
+          }
+        }}
       />
       <PricingModal open={showPricing} onClose={closePricing} appSettings={appSettings} />
       <SettingsModal open={showSettings} onClose={() => setShowSettings(false)} />
