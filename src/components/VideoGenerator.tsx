@@ -1,8 +1,9 @@
-import { useState, useRef, ChangeEvent } from 'react'
-import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Loader2, Trash2, Film } from 'lucide-react'
+import { useState, useRef, useEffect, ChangeEvent } from 'react'
+import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Sparkles, Trash2, Film, Download, Maximize2 } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
+import { showSystemBanner } from '@/lib/notifySound'
 
 const IDEAS = [
   { icon: '🖼️', label: 'Rasmni jonlantirish' },
@@ -20,32 +21,86 @@ const VOICES = [
 interface VideoGeneratorProps {
   format: string
   quality: string
+  sessionKey: number
   onVideoCreated: () => void
+  onToast?: (title: string, text: string, type?: 'success' | 'error') => void
 }
 
 interface ChatItem {
+  id: string
   role: 'user' | 'system'
   text: string
   media?: string | null
   mediaKind?: 'image' | 'video' | null
+  videoData?: PreviewVideo | null
 }
 
-export function VideoGenerator({ format, quality, onVideoCreated }: VideoGeneratorProps) {
+export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, onToast }: VideoGeneratorProps) {
   const { user, settings, refreshSettings } = useAuth()
-  const [messages, setMessages] = useState<ChatItem[]>([])
+  const archiveKey = `bek-ai-chat-archive-${user?.email || 'guest'}`
+
+  const [messages, setMessages] = useState<ChatItem[]>(() => {
+    try {
+      const saved = localStorage.getItem(archiveKey)
+      return saved ? (JSON.parse(saved) as ChatItem[]) : []
+    } catch {
+      return []
+    }
+  })
+
   const [input, setInput] = useState('')
   const [voice, setVoice] = useState('ai')
   const [mediaFile, setMediaFile] = useState<File | null>(null)
   const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  const [progress, setProgress] = useState(0)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
+  const bottomRef = useRef<HTMLDivElement | null>(null)
 
   const [recording, setRecording] = useState(false)
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
+
+  // Tepadagi '+' bosilganda yangi toza chat ochiladi
+  useEffect(() => {
+    if (sessionKey > 0) {
+      setMessages([])
+      try { localStorage.removeItem(archiveKey) } catch { /* ignore */ }
+    }
+  }, [sessionKey, archiveKey])
+
+  // Har bir xabar va videoni arxivga saqlash
+  useEffect(() => {
+    try {
+      const clean = messages.map((m) => ({
+        ...m,
+        media: m.media && m.media.startsWith('blob:') ? null : m.media,
+      }))
+      localStorage.setItem(archiveKey, JSON.stringify(clean.slice(-40)))
+    } catch { /* ignore */ }
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80)
+  }, [messages, archiveKey])
+
+  // Foizlar koʻrsatkichi (0% -> 95%)
+  useEffect(() => {
+    if (!sending) {
+      setProgress(0)
+      return
+    }
+    setProgress(5)
+    const timer = setInterval(() => {
+      setProgress((p) => {
+        if (p < 40) return p + 5
+        if (p < 75) return p + 3
+        if (p < 95) return p + 1
+        return p
+      })
+    }, 600)
+    return () => clearInterval(timer)
+  }, [sending])
 
   async function startRecording() {
     try {
@@ -98,15 +153,16 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
     if (!content || sending || !user?.email) return
 
     if (settings?.is_blocked) {
-      setMessages((m) => [...m, { role: 'system', text: 'Sizning akkauntingiz bloklangan.' }])
+      setMessages((m) => [...m, { id: String(Date.now()), role: 'system', text: 'Sizning akkauntingiz bloklangan.' }])
       return
     }
 
     const currentPreview = previewUrl
     const currentKind = mediaType
     const currentFile = mediaFile
+    const userMsgId = String(Date.now())
 
-    setMessages((m) => [...m, { role: 'user', text: content, media: currentPreview, mediaKind: currentKind }])
+    setMessages((m) => [...m, { id: userMsgId, role: 'user', text: content, media: currentPreview, mediaKind: currentKind }])
     setInput('')
     setMediaFile(null)
     setMediaType(null)
@@ -120,7 +176,9 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       .maybeSingle()
 
     if (!current || Number(current.credits ?? 0) < 5) {
-      setMessages((m) => [...m, { role: 'system', text: 'Tanga yetarli emas (1 video = 5 tanga).' }])
+      setMessages((m) => [...m, { id: String(Date.now() + 1), role: 'system', text: 'Tanga yetarli emas (1 video = 5 tanga).' }])
+      showSystemBanner('BEK AI', 'Tanga yetarli emas (1 video = 5 tanga)')
+      onToast?.('Balans yetarli emas', '1 ta video yaratish uchun 5 tanga kerak.', 'error')
       setSending(false)
       return
     }
@@ -133,7 +191,8 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       .single()
 
     if (insErr || !inserted) {
-      setMessages((m) => [...m, { role: 'system', text: 'Xatolik yuz berdi.' }])
+      setMessages((m) => [...m, { id: String(Date.now() + 1), role: 'system', text: 'Bazaga yozishda xatolik yuz berdi.' }])
+      showSystemBanner('BEK AI', 'Video yaratishda xatolik yuz berdi')
       setSending(false)
       return
     }
@@ -145,7 +204,7 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
 
     if (decErr) {
       await supabase.from('videos').delete().eq('id', inserted.id)
-      setMessages((m) => [...m, { role: 'system', text: 'Tangani ayirishda xatolik.' }])
+      setMessages((m) => [...m, { id: String(Date.now() + 1), role: 'system', text: 'Tangani ayirishda xatolik.' }])
       setSending(false)
       return
     }
@@ -161,10 +220,14 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
         .upload(path, currentFile, { contentType: currentFile.type || 'application/octet-stream', upsert: true })
       if (!upErr) {
         const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
+        const publicUrl = pub?.publicUrl ?? null
+        if (publicUrl) {
+          setMessages((prev) => prev.map((item) => (item.id === userMsgId ? { ...item, media: publicUrl } : item)))
+        }
         if (currentKind === 'video') {
-          sourceVideoUrl = pub?.publicUrl ?? null
+          sourceVideoUrl = publicUrl
         } else {
-          imageUrl = pub?.publicUrl ?? null
+          imageUrl = publicUrl
           await supabase.from('videos').update({ image_url: imageUrl }).eq('id', inserted.id)
         }
       }
@@ -182,40 +245,81 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
       }
     }
 
-    setMessages((m) => [...m, { role: 'system', text: 'AI video tayyorlanmoqda, biroz kuting...' }])
-
     try {
       const { data: fnData, error: fnErr } = await supabase.functions.invoke('generate-video', {
         body: { videoId: inserted.id, prompt: content, imageUrl, sourceVideoUrl, voiceUrl, voice, format, quality },
       })
 
       if (!fnErr && fnData?.videoUrl) {
+        setProgress(100)
         await supabase.from('videos').update({ status: 'ready', video_url: fnData.videoUrl }).eq('id', inserted.id)
-        setMessages((m) => [...m, { role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)' }])
+        const readyVideo: PreviewVideo = {
+          title,
+          prompt: content,
+          voice,
+          format,
+          quality,
+          imageUrl,
+          videoUrl: fnData.videoUrl,
+        }
+        setMessages((m) => [
+          ...m,
+          {
+            id: String(Date.now() + 2),
+            role: 'system',
+            text: `Video tayyor boʻldi! (-5 tanga)`,
+            videoData: readyVideo,
+          },
+        ])
+        showSystemBanner('🎬 Video tayyor boʻldi!', title)
+        onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz va galereyaga yuklashingiz mumkin.', 'success')
         setSending(false)
         setAudioBlob(null)
         setAudioUrl(null)
         onVideoCreated()
-        setModalVideo({ title, prompt: content, voice, format, quality, imageUrl, videoUrl: fnData.videoUrl })
         return
       }
+      throw new Error(fnData?.error || 'Server javob bermadi')
     } catch {
-      /* fallback */
-    }
-
-    setTimeout(async () => {
-      await supabase.from('videos').update({ status: 'ready' }).eq('id', inserted.id)
-      setMessages((m) => [...m, { role: 'system', text: 'Video tayyor! (-5 tanga)' }])
+      await supabase.from('videos').update({ status: 'failed' }).eq('id', inserted.id)
+      await supabase.from('users').update({ credits: Number(current.credits) }).eq('id', current.id)
+      await refreshSettings()
+      setMessages((m) => [
+        ...m,
+        {
+          id: String(Date.now() + 2),
+          role: 'system',
+          text: 'Video tayyor boʻlmadi (5 tanga hisobingizga qaytarildi). Qayta urinib koʻring.',
+        },
+      ])
+      showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
+      onToast?.('Video tayyor boʻlmadi', '5 tanga balansingizga qaytarildi.', 'error')
       setSending(false)
       setAudioBlob(null)
       setAudioUrl(null)
-      onVideoCreated()
-      setModalVideo({ title, prompt: content, voice, format, quality, imageUrl })
-    }, 3000)
+    }
   }
-    return (
+    async function quickDownload(v: PreviewVideo) {
+    if (!v.videoUrl) return
+    try {
+      const res = await fetch(v.videoUrl)
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${(v.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.mp4`
+      document.body.appendChild(a)
+      a.click()
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    } catch {
+      window.open(v.videoUrl, '_blank')
+    }
+  }
+
+  return (
     <div className="flex flex-col flex-1 min-h-0">
-      {messages.length === 0 ? (
+      {messages.length === 0 && !sending ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-6 px-6">
           <div className="w-20 h-20 rounded-full bg-blue-600 flex items-center justify-center shadow-xl shadow-blue-500/25">
             <span className="text-2xl font-bold text-white tracking-tight">BA</span>
@@ -234,41 +338,104 @@ export function VideoGenerator({ format, quality, onVideoCreated }: VideoGenerat
           </div>
         </div>
       ) : (
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-          {messages.map((m, i) => (
-            <div key={i} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div
-                className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${
-                  m.role === 'user'
-                    ? 'bg-blue-600 text-white rounded-br-sm'
-                    : 'bg-gray-900 text-zinc-200 rounded-bl-sm border border-gray-700'
-                }`}
-              >
-                {m.media && (
-                  <div className="mb-2">
-                    {m.mediaKind === 'video' ? (
-                      <video src={m.media} className="max-h-44 rounded-lg object-cover" controls />
-                    ) : (
-                      <img src={m.media} alt="Yuklangan rasm" className="max-h-44 rounded-lg object-cover" />
-                    )}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          {messages.map((m) => (
+            <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+              {m.videoData ? (
+                <div className="w-full max-w-[92%] rounded-2xl bg-gray-900 border border-blue-500/40 p-3 shadow-lg space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-emerald-400">{m.text}</span>
+                    <button
+                      onClick={() => setModalVideo(m.videoData!)}
+                      className="p-1.5 rounded-lg bg-gray-800 text-zinc-300 hover:text-white"
+                      title="Katta ekranda ochish"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                )}
-                {m.text}
-              </div>
+                  <div
+                    className="rounded-xl overflow-hidden bg-black border border-gray-800"
+                    style={{
+                      aspectRatio: m.videoData.format === '16:9' ? '16/9' : m.videoData.format === '1:1' ? '1/1' : '9/16',
+                      maxHeight: 340,
+                    }}
+                  >
+                    <video
+                      src={m.videoData.videoUrl || undefined}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full h-full object-contain bg-black"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => quickDownload(m.videoData!)}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 py-2.5 text-xs font-semibold text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Galereyaga yuklash
+                    </button>
+                    <button
+                      onClick={() => setModalVideo(m.videoData!)}
+                      className="rounded-xl bg-gray-800 hover:bg-gray-700 px-3.5 py-2.5 text-xs font-medium text-zinc-200"
+                    >
+                      Toʻliq ekran
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm ${
+                    m.role === 'user'
+                      ? 'bg-blue-600 text-white rounded-br-sm'
+                      : 'bg-gray-900 text-zinc-200 rounded-bl-sm border border-gray-700'
+                  }`}
+                >
+                  {m.media && (
+                    <div className="mb-2">
+                      {m.mediaKind === 'video' ? (
+                        <video src={m.media} className="max-h-48 rounded-lg object-cover" controls />
+                      ) : (
+                        <img src={m.media} alt="Yuklangan namuna" className="max-h-48 rounded-lg object-cover" />
+                      )}
+                    </div>
+                  )}
+                  <p className="whitespace-pre-wrap">{m.text}</p>
+                </div>
+              )}
             </div>
           ))}
+
           {sending && (
             <div className="flex justify-start">
-              <div className="bg-gray-900 border border-gray-700 rounded-2xl rounded-bl-sm px-4 py-3 flex items-center gap-2">
-                <Loader2 className="w-4 h-4 text-blue-400 animate-spin" />
-                <span className="text-sm text-zinc-300">Video tayyorlanmoqda...</span>
+              <div className="w-full max-w-[88%] rounded-2xl bg-gradient-to-br from-gray-900 to-gray-950 border border-blue-500/40 p-4 shadow-lg space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-blue-400 animate-spin" />
+                    <span className="text-xs font-semibold text-zinc-100">
+                      {progress < 35
+                        ? 'Soʻrov tahlil qilinmoqda...'
+                        : progress < 75
+                        ? 'AI kadrlar chizmoqda...'
+                        : 'Video sifati tiniqlashtirilmoqda...'}
+                    </span>
+                  </div>
+                  <span className="text-sm font-bold text-blue-400">{progress}%</span>
+                </div>
+                <div className="w-full h-2.5 rounded-full bg-gray-800 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-blue-600 via-sky-400 to-indigo-500 transition-all duration-500"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
+                <p className="text-[11px] text-zinc-500">Tayyor boʻlganda ovozli xabar keladi</p>
               </div>
             </div>
           )}
+          <div ref={bottomRef} />
         </div>
       )}
-
-      {audioUrl && (
+            {audioUrl && (
         <div className="px-3 pb-2 flex items-center gap-2">
           <audio src={audioUrl} controls className="h-8 flex-1" />
           <button
