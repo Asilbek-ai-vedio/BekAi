@@ -3,9 +3,27 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-async function translateToEnglishPrompt(uzPrompt: string): Promise<string> {
+interface StoryPlan {
+  englishPrompt: string
+  uzbekVoiceover: string
+}
+
+async function buildVideoPlan(uzPrompt: string, mode: string, isTenSec: boolean): Promise<StoryPlan> {
   const GEMINI_API_KEY = Deno.env.get('GEMINI_API_KEY')
-  if (!GEMINI_API_KEY) return uzPrompt
+  if (!GEMINI_API_KEY) {
+    return { englishPrompt: uzPrompt, uzbekVoiceover: uzPrompt }
+  }
+
+  const maxWords = isTenSec ? 22 : 11
+  let styleRule = 'Cinematic 4K photorealistic scene, smooth camera movement, natural lighting.'
+  if (mode === 'fruits') {
+    styleRule = '3D Pixar and Disney animation style cute talking fruits or vegetables with expressive eyes, mouth, arms and legs, vibrant colorful kitchen or market setting, funny animated expressions.'
+  } else if (mode === 'story') {
+    styleRule = 'Epic realistic movie scene, dramatic cinematic lighting, 4K photorealistic storytelling shot, atmospheric mood.'
+  } else if (mode === 'reels') {
+    styleRule = 'Trendy vertical social media aesthetic, dynamic camera motion, vibrant modern 4K visuals.'
+  }
+
   try {
     const host = 'generativelanguage' + '.googleapis.com'
     const url = `https://${host}/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${GEMINI_API_KEY}`
@@ -15,15 +33,61 @@ async function translateToEnglishPrompt(uzPrompt: string): Promise<string> {
       body: JSON.stringify({
         contents: [{
           parts: [{
-            text: `Translate this Uzbek video request into a clear, vivid, safe, cinematic English video prompt. Note: "damas" means a small white minivan car. Return ONLY the English prompt, nothing else:\n\n${uzPrompt}`
+            text: `You are a creative video director for an Uzbek AI video app.
+User request: "${uzPrompt}"
+Mode: "${mode}"
+Visual style requirement: ${styleRule}
+
+Return ONLY valid JSON (no markdown) with 2 fields:
+1. "englishPrompt": A vivid English text-to-video prompt incorporating the visual style requirement. Note: "damas" means a small white minivan car.
+2. "uzbekVoiceover": A catchy, natural Uzbek voiceover script (maximum ${maxWords} words) matching the scene and mode (funny dialogue/joke for fruits, engaging narration for story/reels).`
           }]
         }]
       }),
     })
     const data = await res.json()
-    return data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || uzPrompt
+    const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || ''
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim()
+    const parsed = JSON.parse(cleaned)
+    return {
+      englishPrompt: parsed.englishPrompt || uzPrompt,
+      uzbekVoiceover: parsed.uzbekVoiceover || uzPrompt,
+    }
   } catch {
-    return uzPrompt
+    return {
+      englishPrompt: `${styleRule} ${uzPrompt}`,
+      uzbekVoiceover: uzPrompt,
+    }
+  }
+}
+
+async function generateUzbekVoice(text: string, voiceType: string, falKey: string): Promise<string | null> {
+  if (voiceType === 'music' || !text.trim()) return null
+  try {
+    const base = 'https://' + 'fal.run'
+    const voiceId = voiceType === 'female' ? 'Wise_Woman' : 'Deep_Voice_Man'
+    const res = await fetch(`${base}/fal-ai/minimax/speech-02-turbo`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Key ${falKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        text: text.trim(),
+        voice_setting: {
+          voice_id: voiceId,
+          speed: 1.0,
+          vol: 1.0,
+          pitch: 0,
+        },
+        language_boost: 'Uzbek',
+      }),
+    })
+    const data = await res.json()
+    return (data?.audio as { url?: string })?.url || null
+  } catch (e) {
+    console.error('TTS error:', e)
+    return null
   }
 }
 
@@ -47,12 +111,6 @@ async function submitFal(endpoint: string, body: Record<string, unknown>, falKey
 function extractVideoUrl(result: Record<string, unknown>): string | undefined {
   if (typeof result?.video === 'string') return result.video
   return (result?.video as { url?: string })?.url
-}
-
-function calcMultipleOf4Frames(audioDuration?: number): number {
-  const raw = Math.ceil((audioDuration || 5) * 16)
-  const clamped = Math.min(120, Math.max(80, raw))
-  return Math.floor(clamped / 4) * 4
 }
 
 Deno.serve(async (req) => {
@@ -80,7 +138,7 @@ Deno.serve(async (req) => {
     if (!FAL_KEY) throw new Error('FAL_KEY topilmadi')
 
     if (payload.action === 'check') {
-      const { statusUrl, responseUrl, jobType, nextPayload } = payload
+      const { statusUrl, responseUrl, audioUrl, scriptText } = payload
       const stRes = await fetch(statusUrl, {
         headers: { 'Authorization': `Key ${FAL_KEY}` },
       })
@@ -103,140 +161,36 @@ Deno.serve(async (req) => {
         headers: { 'Authorization': `Key ${FAL_KEY}` },
       })
       const result = await finalRes.json()
-
-      if (jobType === 'clone' && nextPayload) {
-        const clonedAudioUrl = (result?.audio as { url?: string })?.url || nextPayload.voiceUrl
-        const queueBase = 'https://' + 'queue.fal.run'
-
-        if (nextPayload.sourceVideoUrl) {
-          const q = await submitFal(
-            `${queueBase}/fal-ai/sync-lipsync`,
-            {
-              model: 'lipsync-1.9.0-beta',
-              video_url: nextPayload.sourceVideoUrl,
-              audio_url: clonedAudioUrl,
-              sync_mode: 'cut_off',
-            },
-            FAL_KEY
-          )
-          return new Response(JSON.stringify({
-            status: 'QUEUED',
-            jobType: 'video',
-            statusUrl: q.status_url,
-            responseUrl: q.response_url,
-          }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-        }
-
-        const q = await submitFal(
-          `${queueBase}/fal-ai/wan/v2.2-14b/speech-to-video`,
-          {
-            image_url: nextPayload.imageUrl,
-            audio_url: clonedAudioUrl,
-            prompt: `Keep exact original camera framing and full body distance, do not zoom in on face, static camera, ${nextPayload.englishPrompt}, realistic lip sync, natural body and arm gestures`,
-            resolution: '480p',
-            num_frames: 120,
-            num_inference_steps: 20,
-          },
-          FAL_KEY
-        )
-        return new Response(JSON.stringify({
-          status: 'QUEUED',
-          jobType: 'video',
-          statusUrl: q.status_url,
-          responseUrl: q.response_url,
-        }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-      }
-
       const videoUrl = extractVideoUrl(result)
+
       if (!videoUrl) {
-        console.error('No videoUrl in result:', JSON.stringify(result))
-        return new Response(JSON.stringify({ status: 'FAILED', error: JSON.stringify(result) }), {
+        return new Response(JSON.stringify({ status: 'FAILED', error: 'Video URL topilmadi' }), {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         })
       }
 
-      return new Response(JSON.stringify({ status: 'COMPLETED', videoUrl }), {
+      return new Response(JSON.stringify({
+        status: 'COMPLETED',
+        videoUrl,
+        audioUrl: audioUrl || null,
+        scriptText: scriptText || null,
+      }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       })
     }
 
-    const { prompt, imageUrl, sourceVideoUrl, voiceUrl, format, cloneVoice, audioDuration } = payload
+    const { prompt, imageUrl, voice, format, mode } = payload
     const queueBase = 'https://' + 'queue.fal.run'
-    const englishPrompt = await translateToEnglishPrompt(
-      prompt || 'A person speaking naturally to the camera with subtle smile and realistic lip sync'
-    )
-
-    if (voiceUrl && cloneVoice && prompt && prompt.trim().length > 0 && (imageUrl || sourceVideoUrl)) {
-      const q = await submitFal(
-        `${queueBase}/fal-ai/minimax/voice-clone`,
-        {
-          audio_url: voiceUrl,
-          text: prompt.trim(),
-          model: 'speech-02-turbo',
-          noise_reduction: true,
-          need_volume_normalization: true,
-          accuracy: 0.8,
-        },
-        FAL_KEY
-      )
-      return new Response(JSON.stringify({
-        status: 'QUEUED',
-        jobType: 'clone',
-        statusUrl: q.status_url,
-        responseUrl: q.response_url,
-        nextPayload: { imageUrl, sourceVideoUrl, voiceUrl, englishPrompt, audioDuration },
-      }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-    }
-
-    if (sourceVideoUrl && voiceUrl) {
-      const q = await submitFal(
-        `${queueBase}/fal-ai/sync-lipsync`,
-        {
-          model: 'lipsync-1.9.0-beta',
-          video_url: sourceVideoUrl,
-          audio_url: voiceUrl,
-          sync_mode: 'cut_off',
-        },
-        FAL_KEY
-      )
-      return new Response(JSON.stringify({
-        status: 'QUEUED',
-        jobType: 'video',
-        statusUrl: q.status_url,
-        responseUrl: q.response_url,
-      }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-    }
-
-    if (imageUrl && voiceUrl) {
-      const frames = calcMultipleOf4Frames(audioDuration)
-      const q = await submitFal(
-        `${queueBase}/fal-ai/wan/v2.2-14b/speech-to-video`,
-        {
-          image_url: imageUrl,
-          audio_url: voiceUrl,
-          prompt: `Keep exact original camera framing and full body distance, do not zoom in on face, static camera, ${englishPrompt}, realistic lip sync, natural body and arm gestures`,
-          resolution: '480p',
-          num_frames: frames,
-          num_inference_steps: 20,
-        },
-        FAL_KEY
-      )
-      return new Response(JSON.stringify({
-        status: 'QUEUED',
-        jobType: 'video',
-        statusUrl: q.status_url,
-        responseUrl: q.response_url,
-      }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
-    }
-
-    const enhancedPrompt = `${englishPrompt}, photorealistic, cinematic 4k, natural lighting, smooth motion`
     const isTenSec = /\b10\s*(s|sek|soniya|sec)/i.test(prompt || '')
+
+    const plan = await buildVideoPlan(prompt || 'qiziqarli sahna', mode || 'story', isTenSec)
+    const generatedAudioUrl = await generateUzbekVoice(plan.uzbekVoiceover, voice || 'male', FAL_KEY)
 
     if (imageUrl) {
       const q = await submitFal(
         `${queueBase}/alibaba/happy-wan/image-to-video`,
         {
-          prompt: enhancedPrompt,
+          prompt: plan.englishPrompt,
           start_image_url: imageUrl,
           aspect_ratio: format || '9:16',
           resolution: '480p',
@@ -246,16 +200,17 @@ Deno.serve(async (req) => {
       )
       return new Response(JSON.stringify({
         status: 'QUEUED',
-        jobType: 'video',
         statusUrl: q.status_url,
         responseUrl: q.response_url,
+        audioUrl: generatedAudioUrl,
+        scriptText: plan.uzbekVoiceover,
       }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
     }
 
     const q = await submitFal(
       `${queueBase}/alibaba/happy-wan/text-to-video`,
       {
-        prompt: enhancedPrompt,
+        prompt: plan.englishPrompt,
         aspect_ratio: format || '9:16',
         resolution: '480p',
         duration: isTenSec ? 10 : 5,
@@ -264,9 +219,10 @@ Deno.serve(async (req) => {
     )
     return new Response(JSON.stringify({
       status: 'QUEUED',
-      jobType: 'video',
       statusUrl: q.status_url,
       responseUrl: q.response_url,
+      audioUrl: generatedAudioUrl,
+      scriptText: plan.uzbekVoiceover,
     }), { headers: { ...corsHeaders, 'Content-Type': 'application/json' } })
   } catch (err) {
     console.error('generate-video error:', String(err))
