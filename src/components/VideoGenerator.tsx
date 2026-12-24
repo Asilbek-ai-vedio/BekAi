@@ -250,6 +250,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     const currentFile = mediaFile
     const currentAudioBlob = audioBlob
     const currentAudioUrl = audioUrl
+    const currentDuration = audioDuration
     const currentClone = cloneVoice
     const userMsgId = String(Date.now())
 
@@ -349,8 +350,9 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     }
 
     try {
-      const { data: fnData, error: fnErr } = await supabase.functions.invoke('generate-video', {
+      const { data: startData, error: startErr } = await supabase.functions.invoke('generate-video', {
         body: {
+          action: 'start',
           videoId: inserted.id,
           prompt: content,
           imageUrl,
@@ -360,32 +362,65 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           format,
           quality,
           cloneVoice: currentClone,
+          audioDuration: currentDuration,
         },
       })
 
-      if (!fnErr && fnData?.videoUrl) {
-        setProgress(100)
-        await supabase.from('videos').update({ status: 'ready', video_url: fnData.videoUrl }).eq('id', inserted.id)
-        const readyVideo: PreviewVideo = {
-          title,
-          prompt: content,
-          voice,
-          format,
-          quality,
-          imageUrl,
-          videoUrl: fnData.videoUrl,
-        }
-        setMessages((m) => [
-          ...m,
-          { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)', videoData: readyVideo },
-        ])
-        showSystemBanner('🎬 Video tayyor boʻldi!', title)
-        onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz va galereyaga yuklashingiz mumkin.', 'success')
-        setSending(false)
-        onVideoCreated()
-        return
+      if (startErr || !startData?.statusUrl) {
+        throw new Error(startData?.error || 'Navbatga qoʻyishda xatolik')
       }
-      throw new Error(fnData?.error || 'Server javob bermadi')
+
+      let statusUrl = startData.statusUrl
+      let responseUrl = startData.responseUrl
+      let jobType = startData.jobType
+      let nextPayload = startData.nextPayload
+      let finalVideoUrl: string | null = null
+
+      for (let i = 0; i < 75; i++) {
+        await new Promise((r) => setTimeout(r, 4000))
+        const { data: chk, error: chkErr } = await supabase.functions.invoke('generate-video', {
+          body: { action: 'check', statusUrl, responseUrl, jobType, nextPayload },
+        })
+        if (chkErr) continue
+        if (chk?.status === 'FAILED') {
+          throw new Error(chk.error || 'Model xatolik berdi')
+        }
+        if (chk?.status === 'QUEUED' && chk.statusUrl) {
+          statusUrl = chk.statusUrl
+          responseUrl = chk.responseUrl
+          jobType = chk.jobType
+          nextPayload = null
+          continue
+        }
+        if (chk?.status === 'COMPLETED' && chk.videoUrl) {
+          finalVideoUrl = chk.videoUrl
+          break
+        }
+      }
+
+      if (!finalVideoUrl) {
+        throw new Error('Video tayyorlanish vaqti tugadi')
+      }
+
+      setProgress(100)
+      await supabase.from('videos').update({ status: 'ready', video_url: finalVideoUrl }).eq('id', inserted.id)
+      const readyVideo: PreviewVideo = {
+        title,
+        prompt: content,
+        voice,
+        format,
+        quality,
+        imageUrl,
+        videoUrl: finalVideoUrl,
+      }
+      setMessages((m) => [
+        ...m,
+        { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)', videoData: readyVideo },
+      ])
+      showSystemBanner('🎬 Video tayyor boʻldi!', title)
+      onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz va galereyaga yuklashingiz mumkin.', 'success')
+      setSending(false)
+      onVideoCreated()
     } catch {
       await supabase.from('videos').update({ status: 'failed' }).eq('id', inserted.id)
       await supabase.from('users').update({ credits: startCredits }).eq('id', current.id)
@@ -394,12 +429,13 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         ...m,
         { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻlmadi (5 tanga hisobingizga qaytarildi). Qayta urinib koʻring.' },
       ])
-      showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
+            showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
       onToast?.('Video tayyor boʻlmadi', '5 tanga balansingizga qaytarildi.', 'error')
       setSending(false)
     }
   }
-    async function quickDownload(v: PreviewVideo) {
+
+  async function quickDownload(v: PreviewVideo) {
     if (!v.videoUrl) return
     try {
       const res = await fetch(v.videoUrl)
