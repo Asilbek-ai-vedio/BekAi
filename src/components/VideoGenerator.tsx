@@ -6,10 +6,10 @@ import { useAuth } from '@/lib/auth'
 import { showSystemBanner } from '@/lib/notifySound'
 
 const IDEAS = [
-  { icon: '🖼️', label: 'Rasmni jonlantirish' },
-  { icon: '📱', label: 'Reels uchun video' },
-  { icon: '🗣️', label: 'Gapiruvchi avatar' },
-  { icon: '🎙️', label: 'Videoni dublyaj qilish' },
+  { icon: '🖼️', label: 'Rasmni jonlantirish', mode: 'img' },
+  { icon: '📱', label: 'Reels uchun video', mode: 'reels' },
+  { icon: '🗣️', label: 'Gapiruvchi avatar', mode: 'talk' },
+  { icon: '🎙️', label: 'Videoni dublyaj qilish', mode: 'dub' },
 ]
 
 const VOICES = [
@@ -138,6 +138,19 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     return () => clearInterval(timer)
   }, [sending])
 
+  function handleIdeaClick(mode: string) {
+    if (mode === 'reels') {
+      setInput('Tungi shaharda yomgʻir ostida yurib ketayotgan zamonaviy mashina, kinematografik kadr')
+      return
+    }
+    const guides: Record<string, string> = {
+      img: '🖼️ Rasmni jonlantirish uchun pastki chapdagi "+" tugmasini bosib rasm yuklang va qanday harakat qilishini yozing (0 tanga).',
+      talk: '🗣️ Gapiruvchi avatar uchun pastki chapdagi "+" tugmasidan rasm yuklang va "Oʻz ovozimni yozish" tugmasini bosib gapiring (0 tanga).',
+      dub: '🎙️ Videoni dublyaj qilish uchun pastki chapdagi "+" tugmasidan tayyor video yuklang va "Oʻz ovozimni yozish" tugmasini bosib ovozingizni yozing (0 tanga).',
+    }
+    setMessages((m) => [...m, { id: String(Date.now()), role: 'system', text: guides[mode] || '' }])
+  }
+
   async function startRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -232,7 +245,8 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       .eq('email', user.email)
       .maybeSingle()
 
-    if (!current || Number(current.credits ?? 0) < 5) {
+    const startCredits = Number(current?.credits ?? 0)
+    if (!current || startCredits < 5) {
       setMessages((m) => [...m, { id: String(Date.now() + 1), role: 'system', text: 'Tanga yetarli emas (1 video = 5 tanga).' }])
       showSystemBanner('BEK AI', 'Tanga yetarli emas (1 video = 5 tanga)')
       onToast?.('Balans yetarli emas', '1 ta video yaratish uchun 5 tanga kerak.', 'error')
@@ -256,7 +270,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
 
     const { error: decErr } = await supabase
       .from('users')
-      .update({ credits: Number(current.credits) - 5 })
+      .update({ credits: startCredits - 5 })
       .eq('id', current.id)
 
     if (decErr) {
@@ -346,7 +360,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       throw new Error(fnData?.error || 'Server javob bermadi')
     } catch {
       await supabase.from('videos').update({ status: 'failed' }).eq('id', inserted.id)
-      await supabase.from('users').update({ credits: Number(current.credits) }).eq('id', current.id)
+      await supabase.from('users').update({ credits: startCredits }).eq('id', current.id)
       await refreshSettings()
       setMessages((m) => [
         ...m,
@@ -386,7 +400,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
             {IDEAS.map((idea) => (
               <button
                 key={idea.label}
-                onClick={() => handleSend(idea.label + ' qilsin')}
+                onClick={() => handleIdeaClick(idea.mode)}
                 className="rounded-xl bg-gray-900 border border-gray-700 hover:border-blue-500/50 px-3 py-4 text-xs font-medium text-zinc-200 transition-colors flex flex-col items-center gap-2"
               >
                 <span className="text-xl">{idea.icon}</span>
