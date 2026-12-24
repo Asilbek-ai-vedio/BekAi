@@ -348,8 +348,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         }
       }
     }
-
-    try {
+          try {
       const { data: startData, error: startErr } = await supabase.functions.invoke('generate-video', {
         body: {
           action: 'start',
@@ -434,7 +433,6 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       setSending(false)
     }
   }
-
     async function handleAudioFileChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -460,7 +458,8 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     if (!v.videoUrl || downloadingId) return
     setDownloadingId(msgId)
     const fileName = `${(v.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.mp4`
-    const proxyUrl = `https://supabase.co{encodeURIComponent(v.videoUrl)}&name=${encodeURIComponent(fileName)}`
+    const baseFn = 'https://' + 'ggnpfrcmsqdcfqbiihqb.supabase.co/functions/v1/generate-video'
+    const proxyUrl = `${baseFn}?downloadUrl=${encodeURIComponent(v.videoUrl)}&name=${encodeURIComponent(fileName)}`
     const a = document.createElement('a')
     a.href = proxyUrl
     a.download = fileName
@@ -599,6 +598,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           <div ref={bottomRef} />
         </div>
       )}
+
             {audioUrl && (
         <div className="px-3 pb-2 space-y-1.5">
           <div className="flex items-center gap-2">
