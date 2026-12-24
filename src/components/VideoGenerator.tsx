@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, ChangeEvent } from 'react'
-import { Plus, Send, Music, Volume2, ImagePlus, Sparkles, Film, Download, Maximize2, Loader2, User } from 'lucide-react'
+import { Plus, Send, Music, Volume2, ImagePlus, Sparkles, Film, Download, Maximize2, Loader2, User, Clock } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
@@ -53,6 +53,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   const [input, setInput] = useState('')
   const [mode, setMode] = useState<'fruits' | 'story' | 'img' | 'reels'>('story')
   const [voice, setVoice] = useState('male')
+  const [duration, setDuration] = useState<5 | 10>(5)
   const [mediaFile, setMediaFile] = useState<File | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
@@ -138,6 +139,8 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       return
     }
 
+    const currentDuration = duration
+    const cost = currentDuration === 10 ? 10 : 5
     const currentPreview = previewUrl
     const currentFile = mediaFile
     const currentMode = currentFile ? 'img' : mode
@@ -159,10 +162,10 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       .maybeSingle()
 
     const startCredits = Number(current?.credits ?? 0)
-    if (!current || startCredits < 5) {
-      setMessages((m) => [...m, { id: String(Date.now() + 1), role: 'system', text: 'Tanga yetarli emas (1 video = 5 tanga).' }])
-      showSystemBanner('BEK AI', 'Tanga yetarli emas (1 video = 5 tanga)')
-      onToast?.('Balans yetarli emas', '1 ta video yaratish uchun 5 tanga kerak.', 'error')
+    if (!current || startCredits < cost) {
+      setMessages((m) => [...m, { id: String(Date.now() + 1), role: 'system', text: `Tanga yetarli emas (${currentDuration}s video = ${cost} tanga).` }])
+      showSystemBanner('BEK AI', `Tanga yetarli emas (${cost} tanga kerak)`)
+      onToast?.('Balans yetarli emas', `${currentDuration} soniyalik video uchun ${cost} tanga kerak.`, 'error')
       setSending(false)
       return
     }
@@ -183,7 +186,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
 
     const { error: decErr } = await supabase
       .from('users')
-      .update({ credits: startCredits - 5 })
+      .update({ credits: startCredits - cost })
       .eq('id', current.id)
 
     if (decErr) {
@@ -222,6 +225,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           format,
           quality,
           mode: currentMode,
+          duration: currentDuration,
         },
       })
 
@@ -276,7 +280,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         {
           id: String(Date.now() + 2),
           role: 'system',
-          text: 'Video tayyor boʻldi! (-5 tanga)',
+          text: `Video tayyor boʻldi! (-${cost} tanga)`,
           audioUrl: generatedAudioUrl,
           scriptText,
           videoData: readyVideo,
@@ -292,10 +296,10 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       await refreshSettings()
       setMessages((m) => [
         ...m,
-        { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻlmadi (5 tanga hisobingizga qaytarildi). Qayta urinib koʻring.' },
+        { id: String(Date.now() + 2), role: 'system', text: `Video tayyor boʻlmadi (${cost} tanga hisobingizga qaytarildi). Qayta urinib koʻring.` },
       ])
-      showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
-      onToast?.('Video tayyor boʻlmadi', '5 tanga balansingizga qaytarildi.', 'error')
+      showSystemBanner('⚠️ Video tayyor boʻlmadi', `${cost} tanga hisobingizga qaytarildi`)
+      onToast?.('Video tayyor boʻlmadi', `${cost} tanga balansingizga qaytarildi.`, 'error')
       setSending(false)
     }
   }
@@ -442,9 +446,25 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           <div ref={bottomRef} />
         </div>
       )}
-
             <div className="px-3 pb-1">
         <div className="flex gap-1.5 overflow-x-auto pb-2">
+          {([5, 10] as const).map((sec) => {
+            const active = duration === sec
+            return (
+              <button
+                key={sec}
+                onClick={() => setDuration(sec)}
+                className={`flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap ${
+                  active
+                    ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/50'
+                    : 'bg-gray-900 text-zinc-400 border border-gray-700'
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                {sec}s ({sec} tanga)
+              </button>
+            )
+          })}
           {VOICES.map((v) => {
             const Icon = v.icon
             const active = voice === v.id
