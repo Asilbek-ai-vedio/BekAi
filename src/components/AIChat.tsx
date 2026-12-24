@@ -126,14 +126,14 @@ export function AIChat({ onOpenPricing }: AIChatProps) {
           <div>
             <h2 className="text-base font-semibold text-white">AI Maslahatchi</h2>
             <p className="text-xs text-zinc-400 mt-1 max-w-xs">
-              Reels ssenariysi, video gʻoyalar yoki istalgan savolingizni oʻzbek tilida yozing.
+              Gapiruvchi mevalar, AI hikoyalar yoki Reels ssenariysi boʻyicha savolingizni yozing.
             </p>
           </div>
           <div className="grid grid-cols-1 gap-2 w-full max-w-xs">
             {[
-              'Reels uchun 5 ta trend video gʻoya ber',
-              'Reklama videosiga qisqa ssenariy yozib ber',
-              'Videom koʻp koʻrilishi uchun maslahat ber',
+              'Gapiruvchi mevalar uchun 5 ta kulgili gʻoya ber',
+              'AI hikoyalar uchun qiziqarli mavzu yozib ber',
+              'BEK AI ilovasi narxlari va imkoniyatlari qanday?',
             ].map((q) => (
               <button
                 key={q}
