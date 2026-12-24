@@ -24,19 +24,35 @@ export function VideoPreviewModal({ video, onDone }: VideoPreviewModalProps) {
   const isVideo = Boolean(video.videoUrl)
 
   async function download() {
-    if (!mediaUrl) return
+    if (!mediaUrl || saving) return
     setSaving(true)
+    const ext = isVideo ? 'mp4' : 'jpg'
+    const mime = isVideo ? 'video/mp4' : 'image/jpeg'
+    const fileName = `${(video.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.${ext}`
+
     try {
       const res = await fetch(mediaUrl)
       const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
+      const file = new File([blob], fileName, { type: mime })
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: video.title || 'BEK AI Video' })
+        setSaved(true)
+        setSaving(false)
+        return
+      }
+    } catch {
+      /* fallback */
+    }
+
+    try {
       const a = document.createElement('a')
-      a.href = url
-      a.download = `${(video.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.${isVideo ? 'mp4' : 'jpg'}`
+      a.href = mediaUrl
+      a.download = fileName
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
-      URL.revokeObjectURL(url)
       setSaved(true)
     } catch {
       window.open(mediaUrl, '_blank')
@@ -44,10 +60,25 @@ export function VideoPreviewModal({ video, onDone }: VideoPreviewModalProps) {
     setSaving(false)
   }
 
-  function share() {
+  async function share() {
     const text = `"${video.title}" — BEK AI bilan yaratildi`
-    if (navigator.share) {
-      navigator.share({ title: video.title, text, url: mediaUrl || undefined }).catch(() => {})
+    const ext = isVideo ? 'mp4' : 'jpg'
+    const mime = isVideo ? 'video/mp4' : 'image/jpeg'
+    const fileName = `${(video.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.${ext}`
+
+    if (mediaUrl && navigator.share) {
+      try {
+        const res = await fetch(mediaUrl)
+        const blob = await res.blob()
+        const file = new File([blob], fileName, { type: mime })
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: video.title, text })
+          return
+        }
+      } catch {
+        /* fallback to URL share */
+      }
+      navigator.share({ title: video.title, text, url: mediaUrl }).catch(() => {})
     } else if (mediaUrl) {
       navigator.clipboard?.writeText(mediaUrl).catch(() => {})
       alert('Video havolasi nusxalandi!')
@@ -100,7 +131,7 @@ export function VideoPreviewModal({ video, onDone }: VideoPreviewModalProps) {
               </>
             ) : (
               <>
-                <Download className="w-4 h-4" /> Galereyaga yuklash
+                <Download className="w-4 h-4" /> Galereyaga saqlash
               </>
             )}
           </button>
