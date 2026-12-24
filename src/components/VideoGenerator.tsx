@@ -32,16 +32,17 @@ interface ChatItem {
   text: string
   media?: string | null
   mediaKind?: 'image' | 'video' | null
+  audio?: string | null
   videoData?: PreviewVideo | null
 }
 
 export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, onToast }: VideoGeneratorProps) {
   const { user, settings, refreshSettings } = useAuth()
-  const archiveKey = `bek-ai-chat-archive-${user?.email || 'guest'}`
+  const sessionArchiveKey = `bek-ai-session-chat-${user?.email || 'guest'}`
 
   const [messages, setMessages] = useState<ChatItem[]>(() => {
     try {
-      const saved = localStorage.getItem(archiveKey)
+      const saved = sessionStorage.getItem(sessionArchiveKey)
       return saved ? (JSON.parse(saved) as ChatItem[]) : []
     } catch {
       return []
@@ -64,27 +65,25 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
 
-  // Tepadagi '+' bosilganda yangi toza chat ochiladi
   useEffect(() => {
     if (sessionKey > 0) {
       setMessages([])
-      try { localStorage.removeItem(archiveKey) } catch { /* ignore */ }
+      try { sessionStorage.removeItem(sessionArchiveKey) } catch { /* ignore */ }
     }
-  }, [sessionKey, archiveKey])
+  }, [sessionKey, sessionArchiveKey])
 
-  // Har bir xabar va videoni arxivga saqlash
   useEffect(() => {
     try {
       const clean = messages.map((m) => ({
         ...m,
         media: m.media && m.media.startsWith('blob:') ? null : m.media,
+        audio: m.audio && m.audio.startsWith('blob:') ? null : m.audio,
       }))
-      localStorage.setItem(archiveKey, JSON.stringify(clean.slice(-40)))
+      sessionStorage.setItem(sessionArchiveKey, JSON.stringify(clean.slice(-40)))
     } catch { /* ignore */ }
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80)
-  }, [messages, archiveKey])
+  }, [messages, sessionArchiveKey])
 
-  // Foizlar koʻrsatkichi (0% -> 95%)
   useEffect(() => {
     if (!sending) {
       setProgress(0)
@@ -105,13 +104,19 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   async function startRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      const recorder = new MediaRecorder(stream)
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : ''
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
       chunksRef.current = []
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: 'audio/webm' })
+        const realType = recorder.mimeType || mimeType || 'audio/webm'
+        const blob = new Blob(chunksRef.current, { type: realType })
         setAudioBlob(blob)
         setAudioUrl(URL.createObjectURL(blob))
         stream.getTracks().forEach((t) => t.stop())
@@ -149,7 +154,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setPreviewUrl(URL.createObjectURL(file))
   }
     async function handleSend(text?: string) {
-    const content = (text ?? input).trim() || (mediaType === 'video' && audioBlob ? 'Videoni dublyaj qilish' : '')
+    const content = (text ?? input).trim() || (mediaFile && audioBlob ? 'Rasm/videoni gapirtirish' : '')
     if (!content || sending || !user?.email) return
 
     if (settings?.is_blocked) {
@@ -160,13 +165,20 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     const currentPreview = previewUrl
     const currentKind = mediaType
     const currentFile = mediaFile
+    const currentAudioBlob = audioBlob
+    const currentAudioUrl = audioUrl
     const userMsgId = String(Date.now())
 
-    setMessages((m) => [...m, { id: userMsgId, role: 'user', text: content, media: currentPreview, mediaKind: currentKind }])
+    setMessages((m) => [
+      ...m,
+      { id: userMsgId, role: 'user', text: content, media: currentPreview, mediaKind: currentKind, audio: currentAudioUrl },
+    ])
     setInput('')
     setMediaFile(null)
     setMediaType(null)
     setPreviewUrl(null)
+    setAudioBlob(null)
+    setAudioUrl(null)
     setSending(true)
 
     const { data: current } = await supabase
@@ -234,14 +246,18 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     }
 
     let voiceUrl: string | null = null
-    if (audioBlob) {
-      const path = `${user.id}/${inserted.id}-${Date.now()}.webm`
+    if (currentAudioBlob) {
+      const audExt = currentAudioBlob.type.includes('mp4') ? 'mp4' : 'webm'
+      const path = `${user.id}/${inserted.id}-${Date.now()}.${audExt}`
       const { error: audErr } = await supabase.storage
         .from('receipts')
-        .upload(path, audioBlob, { contentType: 'audio/webm', upsert: true })
+        .upload(path, currentAudioBlob, { contentType: currentAudioBlob.type || 'audio/webm', upsert: true })
       if (!audErr) {
         const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
         voiceUrl = pub?.publicUrl ?? null
+        if (voiceUrl) {
+          setMessages((prev) => prev.map((item) => (item.id === userMsgId ? { ...item, audio: voiceUrl } : item)))
+        }
       }
     }
 
@@ -274,8 +290,6 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         showSystemBanner('🎬 Video tayyor boʻldi!', title)
         onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz va galereyaga yuklashingiz mumkin.', 'success')
         setSending(false)
-        setAudioBlob(null)
-        setAudioUrl(null)
         onVideoCreated()
         return
       }
@@ -295,10 +309,8 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
       onToast?.('Video tayyor boʻlmadi', '5 tanga balansingizga qaytarildi.', 'error')
       setSending(false)
-      setAudioBlob(null)
-      setAudioUrl(null)
     }
-  }
+    }
     async function quickDownload(v: PreviewVideo) {
     if (!v.videoUrl) return
     try {
@@ -398,6 +410,11 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
                       ) : (
                         <img src={m.media} alt="Yuklangan namuna" className="max-h-48 rounded-lg object-cover" />
                       )}
+                    </div>
+                  )}
+                  {m.audio && (
+                    <div className="mb-2">
+                      <audio src={m.audio} controls className="h-8 w-52 max-w-full" />
                     </div>
                   )}
                   <p className="whitespace-pre-wrap">{m.text}</p>
@@ -509,7 +526,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         </div>
         <button
           onClick={() => handleSend()}
-          disabled={(!input.trim() && !(mediaType === 'video' && audioBlob)) || sending}
+          disabled={(!input.trim() && !(mediaFile && audioBlob)) || sending}
           className="shrink-0 w-10 h-10 rounded-full bg-blue-600 disabled:opacity-40 flex items-center justify-center"
         >
           <Send className="w-4.5 h-4.5 text-white" />
