@@ -18,6 +18,42 @@ const VOICES = [
   { id: 'music', label: 'Ovozsiz / Musiqali', icon: Music },
 ]
 
+async function blobToWav(blob: Blob): Promise<Blob> {
+  const arrayBuffer = await blob.arrayBuffer()
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+  const ctx = new AudioCtx()
+  const audioBuffer = await ctx.decodeAudioData(arrayBuffer)
+  const sampleRate = audioBuffer.sampleRate
+  const channelData = audioBuffer.getChannelData(0)
+  const buffer = new ArrayBuffer(44 + channelData.length * 2)
+  const view = new DataView(buffer)
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i))
+  }
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + channelData.length * 2, true)
+  writeStr(8, 'WAVE')
+  writeStr(12, 'fmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  writeStr(36, 'data')
+  view.setUint32(40, channelData.length * 2, true)
+
+  let offset = 44
+  for (let i = 0; i < channelData.length; i++, offset += 2) {
+    const s = Math.max(-1, Math.min(1, channelData[i]))
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true)
+  }
+  await ctx.close()
+  return new Blob([buffer], { type: 'audio/wav' })
+}
+
 interface VideoGeneratorProps {
   format: string
   quality: string
@@ -51,6 +87,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
 
   const [input, setInput] = useState('')
   const [voice, setVoice] = useState('ai')
+  const [cloneVoice, setCloneVoice] = useState(false)
   const [mediaFile, setMediaFile] = useState<File | null>(null)
   const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
@@ -114,12 +151,18 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data)
       }
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const realType = recorder.mimeType || mimeType || 'audio/webm'
-        const blob = new Blob(chunksRef.current, { type: realType })
-        setAudioBlob(blob)
-        setAudioUrl(URL.createObjectURL(blob))
+        const rawBlob = new Blob(chunksRef.current, { type: realType })
         stream.getTracks().forEach((t) => t.stop())
+        try {
+          const wavBlob = await blobToWav(rawBlob)
+          setAudioBlob(wavBlob)
+          setAudioUrl(URL.createObjectURL(wavBlob))
+        } catch {
+          setAudioBlob(rawBlob)
+          setAudioUrl(URL.createObjectURL(rawBlob))
+        }
       }
       mediaRecorderRef.current = recorder
       recorder.start()
@@ -167,6 +210,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     const currentFile = mediaFile
     const currentAudioBlob = audioBlob
     const currentAudioUrl = audioUrl
+    const currentClone = cloneVoice
     const userMsgId = String(Date.now())
 
     setMessages((m) => [
@@ -179,6 +223,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setPreviewUrl(null)
     setAudioBlob(null)
     setAudioUrl(null)
+    setCloneVoice(false)
     setSending(true)
 
     const { data: current } = await supabase
@@ -247,11 +292,11 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
 
     let voiceUrl: string | null = null
     if (currentAudioBlob) {
-      const audExt = currentAudioBlob.type.includes('mp4') ? 'mp4' : 'webm'
+      const audExt = currentAudioBlob.type.includes('wav') ? 'wav' : currentAudioBlob.type.includes('mp4') ? 'mp4' : 'webm'
       const path = `${user.id}/${inserted.id}-${Date.now()}.${audExt}`
       const { error: audErr } = await supabase.storage
         .from('receipts')
-        .upload(path, currentAudioBlob, { contentType: currentAudioBlob.type || 'audio/webm', upsert: true })
+        .upload(path, currentAudioBlob, { contentType: currentAudioBlob.type || 'audio/wav', upsert: true })
       if (!audErr) {
         const { data: pub } = supabase.storage.from('receipts').getPublicUrl(path)
         voiceUrl = pub?.publicUrl ?? null
@@ -263,7 +308,17 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
 
     try {
       const { data: fnData, error: fnErr } = await supabase.functions.invoke('generate-video', {
-        body: { videoId: inserted.id, prompt: content, imageUrl, sourceVideoUrl, voiceUrl, voice, format, quality },
+        body: {
+          videoId: inserted.id,
+          prompt: content,
+          imageUrl,
+          sourceVideoUrl,
+          voiceUrl,
+          voice,
+          format,
+          quality,
+          cloneVoice: currentClone,
+        },
       })
 
       if (!fnErr && fnData?.videoUrl) {
@@ -280,12 +335,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         }
         setMessages((m) => [
           ...m,
-          {
-            id: String(Date.now() + 2),
-            role: 'system',
-            text: `Video tayyor boʻldi! (-5 tanga)`,
-            videoData: readyVideo,
-          },
+          { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻldi! (-5 tanga)', videoData: readyVideo },
         ])
         showSystemBanner('🎬 Video tayyor boʻldi!', title)
         onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz va galereyaga yuklashingiz mumkin.', 'success')
@@ -300,17 +350,13 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       await refreshSettings()
       setMessages((m) => [
         ...m,
-        {
-          id: String(Date.now() + 2),
-          role: 'system',
-          text: 'Video tayyor boʻlmadi (5 tanga hisobingizga qaytarildi). Qayta urinib koʻring.',
-        },
+        { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻlmadi (5 tanga hisobingizga qaytarildi). Qayta urinib koʻring.' },
       ])
       showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
       onToast?.('Video tayyor boʻlmadi', '5 tanga balansingizga qaytarildi.', 'error')
       setSending(false)
     }
-    }
+  }
     async function quickDownload(v: PreviewVideo) {
     if (!v.videoUrl) return
     try {
@@ -453,14 +499,30 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         </div>
       )}
             {audioUrl && (
-        <div className="px-3 pb-2 flex items-center gap-2">
-          <audio src={audioUrl} controls className="h-8 flex-1" />
+        <div className="px-3 pb-2 space-y-1.5">
+          <div className="flex items-center gap-2">
+            <audio src={audioUrl} controls className="h-8 flex-1" />
+            <button
+              onClick={() => { setAudioBlob(null); setAudioUrl(null); setCloneVoice(false) }}
+              className="p-2 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25"
+              title="Ovozni oʻchirish"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          </div>
           <button
-            onClick={() => { setAudioBlob(null); setAudioUrl(null) }}
-            className="p-2 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25"
-            title="Ovozni oʻchirish"
+            type="button"
+            onClick={() => setCloneVoice((c) => !c)}
+            className={`w-full flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-medium border transition-colors ${
+              cloneVoice
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
+                : 'bg-gray-900 text-zinc-400 border-gray-700'
+            }`}
           >
-            <Trash2 className="w-4 h-4" />
+            <Sparkles className="w-3.5 h-3.5" />
+            {cloneVoice
+              ? '✓ Oʻz ovozimdan namuna olib yozilgan matnni oʻqitish (Yoqilgan)'
+              : '✨ Oʻz ovozimni klonlab matnni oʻqitish'}
           </button>
         </div>
       )}
