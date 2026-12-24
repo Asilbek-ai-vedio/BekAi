@@ -144,7 +144,7 @@ export function PricingModal({ open, onClose, appSettings }: PricingModalProps) 
               </div>
             </div>
             {telegram && (
-              <a href={`https://t.me{telegram}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300">
+              <a href={'https://' + 't.me/' + telegram} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300">
                 <Send className="w-3.5 h-3.5" />
                 Aloqa: {activeSettings.support_username}
                 <ExternalLink className="w-3 h-3" />
