@@ -456,37 +456,19 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     }
   }
 
-  async function quickDownload(v: PreviewVideo, msgId: string) {
+  function quickDownload(v: PreviewVideo, msgId: string) {
     if (!v.videoUrl || downloadingId) return
     setDownloadingId(msgId)
     const fileName = `${(v.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.mp4`
-    try {
-      const res = await fetch(v.videoUrl)
-      const blob = await res.blob()
-      const file = new File([blob], fileName, { type: 'video/mp4' })
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: v.title || 'BEK AI Video' })
-        setDownloadingId(null)
-        return
-      }
-    } catch {
-      /* fallback */
-    }
-
-    try {
-      const a = document.createElement('a')
-      a.href = v.videoUrl
-      a.download = fileName
-      a.target = '_blank'
-      a.rel = 'noopener noreferrer'
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      onToast?.('Yuklash boshlandi', 'Video telefoningizning Yuklamalar (Downloads) papkasiga saqlanmoqda.', 'success')
-    } catch {
-      window.open(v.videoUrl, '_blank')
-    }
-    setDownloadingId(null)
+    const proxyUrl = `https://supabase.co{encodeURIComponent(v.videoUrl)}&name=${encodeURIComponent(fileName)}`
+    const a = document.createElement('a')
+    a.href = proxyUrl
+    a.download = fileName
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    onToast?.('Galereyaga yuklanmoqda...', 'Video telefoningiz xotirasiga saqlanmoqda.', 'success')
+    setTimeout(() => setDownloadingId(null), 1500)
   }
 
   return (
