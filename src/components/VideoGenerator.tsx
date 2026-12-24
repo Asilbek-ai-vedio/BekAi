@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, ChangeEvent } from 'react'
-import { Plus, Send, Music, Volume2, ImagePlus, Sparkles, Film, Download, Maximize2, Loader2, User, Clock } from 'lucide-react'
+import { Plus, Send, Music, Volume2, ImagePlus, Sparkles, Film, Download, Maximize2, Loader2, User, Clock, ArrowRight } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
@@ -17,6 +17,58 @@ const VOICES = [
   { id: 'female', label: 'Ayol AI ovoz', icon: Volume2 },
   { id: 'music', label: 'Ovozsiz / Musiqali', icon: Music },
 ]
+
+async function extractLastFrame(videoUrl: string): Promise<File> {
+  const baseFn = 'https://' + 'ggnpfrcmsqdcfqbiihqb.supabase.co/functions/v1/generate-video'
+  const proxyUrl = `${baseFn}?downloadUrl=${encodeURIComponent(videoUrl)}&name=frame.mp4`
+  const res = await fetch(proxyUrl)
+  if (!res.ok) throw new Error('Video yuklanmadi')
+  const blob = await res.blob()
+  const localUrl = URL.createObjectURL(blob)
+
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video')
+    video.src = localUrl
+    video.muted = true
+    video.playsInline = true
+    video.preload = 'auto'
+
+    video.onloadedmetadata = () => {
+      video.currentTime = Math.max(0, video.duration - 0.15)
+    }
+
+    video.onseeked = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = video.videoWidth || 720
+        canvas.height = video.videoHeight || 1280
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          URL.revokeObjectURL(localUrl)
+          reject(new Error('Canvas xatosi'))
+          return
+        }
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+        canvas.toBlob((imgBlob) => {
+          URL.revokeObjectURL(localUrl)
+          if (!imgBlob) {
+            reject(new Error('Rasm olinmadi'))
+            return
+          }
+          resolve(new File([imgBlob], `continue-${Date.now()}.jpg`, { type: 'image/jpeg' }))
+        }, 'image/jpeg', 0.92)
+      } catch (e) {
+        URL.revokeObjectURL(localUrl)
+        reject(e)
+      }
+    }
+
+    video.onerror = () => {
+      URL.revokeObjectURL(localUrl)
+      reject(new Error('Video kadrini oʻqib boʻlmadi'))
+    }
+  })
+}
 
 interface VideoGeneratorProps {
   format: string
@@ -58,6 +110,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const [downloadingId, setDownloadingId] = useState<string | null>(null)
+  const [continuingId, setContinuingId] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -115,6 +168,21 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setPreviewUrl(URL.createObjectURL(file))
   }
 
+  async function handleContinueVideo(v: PreviewVideo, msgId: string) {
+    if (!v.videoUrl || continuingId) return
+    setContinuingId(msgId)
+    try {
+      onToast?.('Oxirgi kadr olinmoqda...', 'Videoning davomini yaratish uchun oxirgi kadr tayyorlanmoqda.', 'success')
+      const frameFile = await extractLastFrame(v.videoUrl)
+      setMediaFile(frameFile)
+      setPreviewUrl(URL.createObjectURL(frameFile))
+      onToast?.('Tayyor!', 'Oxirgi kadr biriktirildi. Endi keyingi sahnada nima boʻlishini yozing!', 'success')
+    } catch {
+      onToast?.('Xatolik', 'Oxirgi kadrni olib boʻlmadi. Qayta urinib koʻring.', 'error')
+    }
+    setContinuingId(null)
+  }
+
   function quickDownload(v: PreviewVideo, msgId: string) {
     if (!v.videoUrl || downloadingId) return
     setDownloadingId(msgId)
@@ -131,7 +199,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setTimeout(() => setDownloadingId(null), 1500)
   }
     async function handleSend(text?: string) {
-    const content = (text ?? input).trim() || (mediaFile ? 'Rasmni jonlantirish' : '')
+    const content = (text ?? input).trim() || (mediaFile ? 'Videoni davom ettirish' : '')
     if (!content || sending || !user?.email) return
 
     if (settings?.is_blocked) {
@@ -143,7 +211,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     const cost = currentDuration === 10 ? 10 : 5
     const currentPreview = previewUrl
     const currentFile = mediaFile
-    const currentMode = currentFile ? 'img' : mode
+    const currentMode = mode
     const userMsgId = String(Date.now())
 
     setMessages((m) => [
@@ -287,7 +355,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         },
       ])
       showSystemBanner('🎬 Video tayyor boʻldi!', title)
-      onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz va galereyaga saqlashingiz mumkin.', 'success')
+      onToast?.('🎬 Video tayyor boʻldi!', 'Videoni tomosha qilishingiz, saqlashingiz yoki davomini yaratishingiz mumkin.', 'success')
       setSending(false)
       onVideoCreated()
     } catch {
@@ -391,10 +459,15 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
                       )}
                     </button>
                     <button
-                      onClick={() => setModalVideo(m.videoData!)}
-                      className="rounded-xl bg-gray-800 hover:bg-gray-700 px-3.5 py-2.5 text-xs font-medium text-zinc-200"
+                      onClick={() => handleContinueVideo(m.videoData!, m.id)}
+                      disabled={continuingId === m.id}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 py-2.5 text-xs font-semibold text-white"
                     >
-                      Toʻliq ekran
+                      {continuingId === m.id ? (
+                        <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Kadr olinmoqda...</>
+                      ) : (
+                        <><ArrowRight className="w-3.5 h-3.5" /> Davomini yaratish</>
+                      )}
                     </button>
                   </div>
                 </div>
@@ -487,9 +560,9 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       </div>
 
       {previewUrl && (
-        <div className="px-4 pb-1">
+        <div className="px-4 pb-1 flex items-center gap-2">
           <div className="relative inline-block">
-            <img src={previewUrl} alt="Rasm" className="w-14 h-14 rounded-lg object-cover border border-zinc-700" />
+            <img src={previewUrl} alt="Rasm" className="w-14 h-14 rounded-lg object-cover border border-emerald-500/60" />
             <button
               onClick={() => { setMediaFile(null); setPreviewUrl(null) }}
               className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-zinc-700 flex items-center justify-center"
@@ -497,6 +570,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
               <span className="text-[10px] text-zinc-200">✕</span>
             </button>
           </div>
+          <span className="text-[11px] text-emerald-300">Kadr tayyor — davomini yozing!</span>
         </div>
       )}
 
@@ -510,7 +584,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder="Matn yozing yoki rasm yuklang..."
+            placeholder={previewUrl ? 'Keyingi sahnada nima boʻlishini yozing...' : 'Matn yozing yoki rasm yuklang...'}
             className="flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
           />
           {mediaFile ? <Film className="w-4 h-4 text-blue-400" /> : <ImagePlus className="w-4 h-4 text-zinc-600" />}
