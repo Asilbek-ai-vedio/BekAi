@@ -96,32 +96,10 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     }, 600)
     return () => clearInterval(timer)
   }, [sending])
-    function handleIdeaClick(selectedMode: string) {
+
+  function handleIdeaClick(selectedMode: string) {
     const m = selectedMode as 'fruits' | 'story' | 'img' | 'reels'
     setMode(m)
-    if (m === 'fruits') {
-      setInput('Olma va banan sportzal haqida hazillashib gaplashmoqda')
-      onToast?.('🍎 Gapiruvchi mevalar rejimi', '3D multfilm uslubi tanlandi. Matnni tahrirlab yuboring.', 'success')
-      return
-    }
-    if (m === 'story') {
-      setInput('Tumanli togʻlar orasidagi qadimiy qalʼa sari ot minib ketayotgan sayohatchi')
-      onToast?.('📖 AI hikoyalar rejimi', 'Kinematografik hikoya uslubi tanlandi.', 'success')
-      return
-    }
-    if (m === 'reels') {
-      setInput('Tungi shaharda yomgʻir ostida yurib ketayotgan zamonaviy sport mashinasi')
-      onToast?.('📱 Reels rejimi', 'Trend kadr uslubi tanlandi.', 'success')
-      return
-    }
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: String(Date.now()),
-        role: 'system',
-        text: '🖼️ Rasmni jonlantirish uchun pastki chapdagi "+" tugmasini bosib rasm yuklang va qanday harakat qilishini yozing (5 tanga).',
-      },
-    ])
   }
 
   function handleMediaChange(e: ChangeEvent<HTMLInputElement>) {
@@ -233,7 +211,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       }
     }
 
-          try {
+    try {
       const { data: startData, error: startErr } = await supabase.functions.invoke('generate-video', {
         body: {
           action: 'start',
@@ -321,8 +299,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       setSending(false)
     }
   }
-
-  return (
+    return (
     <div className="flex flex-col flex-1 min-h-0">
       {messages.length === 0 && !sending ? (
         <div className="flex-1 flex flex-col items-center justify-center gap-6 px-6">
@@ -465,23 +442,8 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           <div ref={bottomRef} />
         </div>
       )}
+
             <div className="px-3 pb-1">
-        <div className="flex gap-1.5 overflow-x-auto pb-2">
-          {IDEAS.map((item) => (
-            <button
-              key={item.mode}
-              onClick={() => setMode(item.mode as 'fruits' | 'story' | 'img' | 'reels')}
-              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
-                mode === item.mode
-                  ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/50'
-                  : 'bg-gray-900 text-zinc-400 border border-gray-700'
-              }`}
-            >
-              <span>{item.icon}</span>
-              {item.label}
-            </button>
-          ))}
-        </div>
         <div className="flex gap-1.5 overflow-x-auto pb-2">
           {VOICES.map((v) => {
             const Icon = v.icon
@@ -528,13 +490,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder={
-              mode === 'fruits'
-                ? 'Masalan: Olma va banan hazillashmoqda...'
-                : mode === 'story'
-                ? 'Hikoya mavzusini yozing...'
-                : 'Video uchun matn yozing...'
-            }
+            placeholder="Matn yozing yoki rasm yuklang..."
             className="flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
           />
           {mediaFile ? <Film className="w-4 h-4 text-blue-400" /> : <ImagePlus className="w-4 h-4 text-zinc-600" />}
