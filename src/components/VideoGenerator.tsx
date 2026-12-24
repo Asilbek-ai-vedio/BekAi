@@ -370,7 +370,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       onToast?.('Video tayyor boʻlmadi', `${cost} tanga balansingizga qaytarildi.`, 'error')
       setSending(false)
     }
-  }
+    }
     return (
     <div className="flex flex-col flex-1 min-h-0">
       {messages.length === 0 && !sending ? (
