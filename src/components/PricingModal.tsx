@@ -10,9 +10,9 @@ interface PricingModalProps {
 }
 
 const PLANS = [
-  { name: 'Boshlangʻich', price: '15 000', amount: 15000, credits: 50, note: 'Yangi boshlovchilar uchun' },
-  { name: 'Standart', price: '35 000', amount: 35000, credits: 150, note: 'Eng ommabop tarif', popular: true },
-  { name: 'Pro', price: '75 000', amount: 75000, credits: 500, note: 'Professional foydalanuvchilar uchun' },
+  { name: 'Boshlangʻich', price: '15 000', amount: 15000, credits: 35, note: 'Yangi boshlovchilar uchun (7 ta 5s video)' },
+  { name: 'Standart', price: '35 000', amount: 35000, credits: 90, note: 'Eng ommabop tarif (18 ta 5s video)', popular: true },
+  { name: 'Pro', price: '75 000', amount: 75000, credits: 210, note: 'Professional foydalanuvchilar uchun (42 ta 5s video)' },
 ]
 
 export function PricingModal({ open, onClose, appSettings }: PricingModalProps) {
