@@ -18,11 +18,12 @@ const VOICES = [
   { id: 'music', label: 'Ovozsiz / Musiqali', icon: Music },
 ]
 
-async function blobToWav(blob: Blob): Promise<Blob> {
+async function blobToWav(blob: Blob): Promise<{ blob: Blob; duration: number }> {
   const arrayBuffer = await blob.arrayBuffer()
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
   const ctx = new AudioCtx()
   const audioBuffer = await ctx.decodeAudioData(arrayBuffer)
+  const duration = audioBuffer.duration
   const sampleRate = audioBuffer.sampleRate
   const channelData = audioBuffer.getChannelData(0)
   const buffer = new ArrayBuffer(44 + channelData.length * 2)
@@ -51,7 +52,7 @@ async function blobToWav(blob: Blob): Promise<Blob> {
     view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true)
   }
   await ctx.close()
-  return new Blob([buffer], { type: 'audio/wav' })
+  return { blob: new Blob([buffer], { type: 'audio/wav' }), duration }
 }
 
 interface VideoGeneratorProps {
@@ -99,6 +100,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   const [recording, setRecording] = useState(false)
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
+  const [audioDuration, setAudioDuration] = useState<number>(0)
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
 
@@ -144,14 +146,13 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       return
     }
     const guides: Record<string, string> = {
-      img: '🖼️ Rasmni jonlantirish uchun pastki chapdagi "+" tugmasini bosib rasm yuklang va qanday harakat qilishini yozing (0 tanga).',
-      talk: '🗣️ Gapiruvchi avatar uchun pastki chapdagi "+" tugmasidan rasm yuklang va "Oʻz ovozimni yozish" tugmasini bosib gapiring (0 tanga).',
-      dub: '🎙️ Videoni dublyaj qilish uchun pastki chapdagi "+" tugmasidan tayyor video yuklang va "Oʻz ovozimni yozish" tugmasini bosib ovozingizni yozing (0 tanga).',
+      img: '🖼️ Rasmni jonlantirish uchun pastki chapdagi "+" tugmasini bosib rasm yuklang va qanday harakat qilishini yozing (5 tanga).',
+      talk: '🗣️ Gapiruvchi avatar uchun pastki chapdagi "+" tugmasidan rasm yuklang va "Oʻz ovozimni yozish" tugmasini bosib gapiring (5 tanga).',
+      dub: '🎙️ Videoni dublyaj qilish uchun pastki chapdagi "+" tugmasidan tayyor video yuklang va "Oʻz ovozimni yozish" tugmasini bosib ovozingizni yozing (5 tanga).',
     }
     setMessages((m) => [...m, { id: String(Date.now()), role: 'system', text: guides[mode] || '' }])
   }
-
-  async function startRecording() {
+    async function startRecording() {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
       const mimeType = MediaRecorder.isTypeSupported('audio/webm')
@@ -169,11 +170,13 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         const rawBlob = new Blob(chunksRef.current, { type: realType })
         stream.getTracks().forEach((t) => t.stop())
         try {
-          const wavBlob = await blobToWav(rawBlob)
+          const { blob: wavBlob, duration } = await blobToWav(rawBlob)
           setAudioBlob(wavBlob)
+          setAudioDuration(duration)
           setAudioUrl(URL.createObjectURL(wavBlob))
         } catch {
           setAudioBlob(rawBlob)
+          setAudioDuration(0)
           setAudioUrl(URL.createObjectURL(rawBlob))
         }
       }
@@ -202,6 +205,23 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     }
   }
 
+  function handleToggleClone() {
+    if (!cloneVoice && audioDuration < 10) {
+      const sec = Math.round(audioDuration)
+      onToast?.('Ovoz juda qisqa', `Klonlash uchun kamida 10 soniya gapiring! (Hozir: ${sec} soniya)`, 'error')
+      setMessages((m) => [
+        ...m,
+        {
+          id: String(Date.now()),
+          role: 'system',
+          text: `⚠️ Ovozni klonlash uchun kamida 10 soniya gapiring! Siz ${sec} soniya yozdingiz. Oʻchirib qaytadan kamida 10 soniya gapiring.`,
+        },
+      ])
+      return
+    }
+    setCloneVoice((c) => !c)
+  }
+
   function handleMediaChange(e: ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
     if (!file) return
@@ -209,9 +229,16 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setMediaType(file.type.startsWith('video/') ? 'video' : 'image')
     setPreviewUrl(URL.createObjectURL(file))
   }
-    async function handleSend(text?: string) {
+
+  async function handleSend(text?: string) {
     const content = (text ?? input).trim() || (mediaFile && audioBlob ? 'Rasm/videoni gapirtirish' : '')
     if (!content || sending || !user?.email) return
+
+    if (cloneVoice && audioBlob && audioDuration < 10) {
+      const sec = Math.round(audioDuration)
+      onToast?.('Ovoz juda qisqa', `Klonlash uchun kamida 10 soniya gapiring! (Hozir: ${sec} soniya)`, 'error')
+      return
+    }
 
     if (settings?.is_blocked) {
       setMessages((m) => [...m, { id: String(Date.now()), role: 'system', text: 'Sizning akkauntingiz bloklangan.' }])
@@ -236,6 +263,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setPreviewUrl(null)
     setAudioBlob(null)
     setAudioUrl(null)
+    setAudioDuration(0)
     setCloneVoice(false)
     setSending(true)
 
@@ -517,7 +545,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           <div className="flex items-center gap-2">
             <audio src={audioUrl} controls className="h-8 flex-1" />
             <button
-              onClick={() => { setAudioBlob(null); setAudioUrl(null); setCloneVoice(false) }}
+              onClick={() => { setAudioBlob(null); setAudioUrl(null); setAudioDuration(0); setCloneVoice(false) }}
               className="p-2 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25"
               title="Ovozni oʻchirish"
             >
@@ -526,7 +554,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           </div>
           <button
             type="button"
-            onClick={() => setCloneVoice((c) => !c)}
+            onClick={handleToggleClone}
             className={`w-full flex items-center justify-center gap-1.5 rounded-xl px-3 py-1.5 text-[11px] font-medium border transition-colors ${
               cloneVoice
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/50'
