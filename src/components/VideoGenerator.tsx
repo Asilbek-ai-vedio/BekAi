@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, ChangeEvent } from 'react'
-import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Sparkles, Trash2, Film, Download, Maximize2 } from 'lucide-react'
+import { Plus, Send, Mic, Square, Music, Volume2, ImagePlus, Sparkles, Trash2, Film, Download, Maximize2, Loader2 } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
@@ -93,6 +93,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   const [mediaType, setMediaType] = useState<'image' | 'video' | null>(null)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
+  const [downloadingId, setDownloadingId] = useState<string | null>(null)
   const [progress, setProgress] = useState(0)
   const [modalVideo, setModalVideo] = useState<PreviewVideo | null>(null)
   const bottomRef = useRef<HTMLDivElement | null>(null)
@@ -229,8 +230,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     setMediaType(file.type.startsWith('video/') ? 'video' : 'image')
     setPreviewUrl(URL.createObjectURL(file))
   }
-
-  async function handleSend(text?: string) {
+    async function handleSend(text?: string) {
     const content = (text ?? input).trim() || (mediaFile && audioBlob ? 'Rasm/videoni gapirtirish' : '')
     if (!content || sending || !user?.email) return
 
@@ -429,28 +429,64 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
         ...m,
         { id: String(Date.now() + 2), role: 'system', text: 'Video tayyor boʻlmadi (5 tanga hisobingizga qaytarildi). Qayta urinib koʻring.' },
       ])
-            showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
+      showSystemBanner('⚠️ Video tayyor boʻlmadi', '5 tanga hisobingizga qaytarildi')
       onToast?.('Video tayyor boʻlmadi', '5 tanga balansingizga qaytarildi.', 'error')
       setSending(false)
     }
   }
 
-  async function quickDownload(v: PreviewVideo) {
-    if (!v.videoUrl) return
+    async function handleAudioFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      onToast?.('Ovoz tayyorlanmoqda...', 'Fayldan ovoz ajratib olinmoqda, biroz kuting.', 'success')
+      const { blob: wavBlob, duration } = await blobToWav(file)
+      setAudioBlob(wavBlob)
+      setAudioDuration(duration)
+      setAudioUrl(URL.createObjectURL(wavBlob))
+      setVoice('record')
+      if (duration >= 10) {
+        onToast?.('Ovoz yuklandi!', `Davomiyligi: ${Math.round(duration)} soniya. Klonlashni yoqishingiz mumkin.`, 'success')
+      } else {
+        onToast?.('Ovoz yuklandi', `Davomiyligi: ${Math.round(duration)} soniya (Klonlash uchun kamida 10 soniya kerak).`, 'error')
+      }
+    } catch {
+      onToast?.('Xatolik', 'Bu fayldan ovoz ajratib boʻlmadi. Boshqa audio yoki video tanlang.', 'error')
+    }
+  }
+
+  async function quickDownload(v: PreviewVideo, msgId: string) {
+    if (!v.videoUrl || downloadingId) return
+    setDownloadingId(msgId)
+    const fileName = `${(v.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.mp4`
     try {
       const res = await fetch(v.videoUrl)
       const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
+      const file = new File([blob], fileName, { type: 'video/mp4' })
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: v.title || 'BEK AI Video' })
+        setDownloadingId(null)
+        return
+      }
+    } catch {
+      /* fallback */
+    }
+
+    try {
       const a = document.createElement('a')
-      a.href = url
-      a.download = `${(v.title || 'bek-ai-video').replace(/[^a-zA-Z0-9\u0400-\u04FF_-]/g, '_')}.mp4`
+      a.href = v.videoUrl
+      a.download = fileName
+      a.target = '_blank'
+      a.rel = 'noopener noreferrer'
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      onToast?.('Yuklash boshlandi', 'Video telefoningizning Yuklamalar (Downloads) papkasiga saqlanmoqda.', 'success')
     } catch {
       window.open(v.videoUrl, '_blank')
     }
+    setDownloadingId(null)
   }
 
   return (
@@ -506,10 +542,15 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
                   </div>
                   <div className="flex gap-2">
                     <button
-                      onClick={() => quickDownload(m.videoData!)}
-                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 py-2.5 text-xs font-semibold text-white"
+                      onClick={() => quickDownload(m.videoData!, m.id)}
+                      disabled={downloadingId === m.id}
+                      className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 py-2.5 text-xs font-semibold text-white"
                     >
-                      <Download className="w-3.5 h-3.5" /> Galereyaga yuklash
+                      {downloadingId === m.id ? (
+                        <><Loader2 className="w-3.5 h-3.5 animate-spin" /> Tayyorlanmoqda...</>
+                      ) : (
+                        <><Download className="w-3.5 h-3.5" /> Galereyaga saqlash</>
+                      )}
                     </button>
                     <button
                       onClick={() => setModalVideo(m.videoData!)}
@@ -599,8 +640,8 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           >
             <Sparkles className="w-3.5 h-3.5" />
             {cloneVoice
-              ? '✓ Oʻz ovozimdan namuna olib yozilgan matnni oʻqitish (Yoqilgan)'
-              : '✨ Oʻz ovozimni klonlab matnni oʻqitish'}
+              ? `✓ Namuna ovoz (${Math.round(audioDuration)}s) bilan yozilgan matnni oʻqitish (Yoqilgan)`
+              : `✨ Ovozni klonlab matnni oʻqitish (${Math.round(audioDuration)}s)`}
           </button>
         </div>
       )}
@@ -628,6 +669,11 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
               </button>
             )
           })}
+          <label className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-medium whitespace-nowrap bg-gray-900 text-emerald-300 border border-emerald-500/40 cursor-pointer">
+            <Music className="w-3.5 h-3.5" />
+            Fayldan ovoz olish
+            <input type="file" accept="audio/*,video/*" className="hidden" onChange={handleAudioFileChange} />
+          </label>
         </div>
       </div>
 
