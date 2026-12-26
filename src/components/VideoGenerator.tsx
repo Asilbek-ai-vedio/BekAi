@@ -103,6 +103,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   })
 
   const [input, setInput] = useState('')
+  const [voiceText, setVoiceText] = useState('')
   const [mode, setMode] = useState<'fruits' | 'story' | 'img' | 'reels'>('story')
   const [voice, setVoice] = useState('male')
   const [duration, setDuration] = useState<5 | 10>(5)
@@ -200,6 +201,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
   }
     async function handleSend(text?: string) {
     const content = (text ?? input).trim() || (mediaFile ? 'Videoni davom ettirish' : '')
+    const customVoice = voiceText.trim()
     if (!content || sending || !user?.email) return
 
     if (settings?.is_blocked) {
@@ -213,12 +215,14 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
     const currentFile = mediaFile
     const currentMode = mode
     const userMsgId = String(Date.now())
+    const displayMsg = customVoice ? `🎬 Kadr: ${content}\n🎙️ Diktor: "${customVoice}"` : content
 
     setMessages((m) => [
       ...m,
-      { id: userMsgId, role: 'user', text: content, media: currentPreview, mediaKind: currentFile ? 'image' : null },
+      { id: userMsgId, role: 'user', text: displayMsg, media: currentPreview, mediaKind: currentFile ? 'image' : null },
     ])
     setInput('')
+    setVoiceText('')
     setMediaFile(null)
     setPreviewUrl(null)
     setSending(true)
@@ -288,6 +292,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           action: 'start',
           videoId: inserted.id,
           prompt: content,
+          voiceoverText: customVoice,
           imageUrl,
           voice,
           format,
@@ -370,7 +375,7 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       onToast?.('Video tayyor boʻlmadi', `${cost} tanga balansingizga qaytarildi.`, 'error')
       setSending(false)
     }
-    }
+  }
     return (
     <div className="flex flex-col flex-1 min-h-0">
       {messages.length === 0 && !sending ? (
@@ -579,16 +584,38 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
           <Plus className="w-5 h-5 text-zinc-300" />
           <input type="file" accept="image/*" className="hidden" onChange={handleMediaChange} />
         </label>
-        <div className="flex-1 flex items-center gap-2 rounded-2xl bg-gray-900 border border-gray-700 px-4 py-2.5">
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-            placeholder={previewUrl ? 'Keyingi sahnada nima boʻlishini yozing...' : 'Matn yozing yoki rasm yuklang...'}
-            className="flex-1 bg-transparent text-sm text-zinc-100 placeholder-zinc-500 focus:outline-none"
-          />
-          {mediaFile ? <Film className="w-4 h-4 text-blue-400" /> : <ImagePlus className="w-4 h-4 text-zinc-600" />}
+
+        <div className="flex-1 rounded-2xl bg-gray-900 border border-gray-700 overflow-hidden divide-y divide-gray-800">
+          <div className="px-3 py-2">
+            <div className="flex items-center justify-between mb-1">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-400">🎬 KADR:</span>
+              {mediaFile ? <Film className="w-3.5 h-3.5 text-blue-400" /> : <ImagePlus className="w-3.5 h-3.5 text-zinc-600" />}
+            </div>
+            <textarea
+              rows={3}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder={previewUrl ? 'Keyingi sahnada nima boʻlishini yozing...' : 'Videoda nima koʻrinishini yozing...'}
+              className="w-full bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none leading-relaxed"
+            />
+          </div>
+
+          {voice !== 'music' && (
+            <div className="px-3 py-2 bg-gray-950/60">
+              <span className="block text-[10px] font-bold uppercase tracking-wider text-emerald-400 mb-1">
+                🎙️ DIKTOR OVOZI:
+              </span>
+              <textarea
+                rows={2}
+                value={voiceText}
+                onChange={(e) => setVoiceText(e.target.value)}
+                placeholder="Diktor aytadigan gapni yozing (boʻsh qolsa AI oʻzi yozadi)..."
+                className="w-full bg-transparent text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none resize-none leading-relaxed"
+              />
+            </div>
+          )}
         </div>
+
         <button
           onClick={() => handleSend()}
           disabled={(!input.trim() && !mediaFile) || sending}
