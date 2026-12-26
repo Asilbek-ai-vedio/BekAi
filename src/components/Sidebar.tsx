@@ -94,7 +94,7 @@ export function Sidebar({
             className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-300 hover:bg-gray-800 hover:text-zinc-100 transition-colors"
           >
             <HelpCircle className="w-4.5 h-4.5 text-emerald-400" />
-            Yordam va Qoʻllanma
+            Qoʻllanma
           </button>
           <button
             onClick={() => {
@@ -104,7 +104,7 @@ export function Sidebar({
             className="w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-zinc-300 hover:bg-gray-800 hover:text-zinc-100 transition-colors"
           >
             <MessageCircle className="w-4.5 h-4.5 text-sky-400" />
-            Admin bilan chat
+            Chat
           </button>
           <button
             onClick={() => {
