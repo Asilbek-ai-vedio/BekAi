@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, ChangeEvent } from 'react'
 import { Plus, Send, Music, Volume2, ImagePlus, Sparkles, Film, Download, Maximize2, Loader2, User, Clock, ArrowRight } from 'lucide-react'
 import { PreviewVideo, VideoPreviewModal } from './VideoPreviewModal'
-import { supabase } from '@/lib/supabase'
+import { supabase, VideoRow } from '@/lib/supabase'
 import { useAuth } from '@/lib/auth'
 import { showSystemBanner } from '@/lib/notifySound'
 
@@ -74,6 +74,7 @@ interface VideoGeneratorProps {
   format: string
   quality: string
   sessionKey: number
+  archiveVideo?: (VideoRow & { video_url?: string | null }) | null
   onVideoCreated: () => void
   onToast?: (title: string, text: string, type?: 'success' | 'error') => void
 }
@@ -89,7 +90,7 @@ interface ChatItem {
   videoData?: PreviewVideo | null
 }
 
-export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, onToast }: VideoGeneratorProps) {
+export function VideoGenerator({ format, quality, sessionKey, archiveVideo, onVideoCreated, onToast }: VideoGeneratorProps) {
   const { user, settings, refreshSettings } = useAuth()
   const sessionArchiveKey = `bek-ai-session-chat-${user?.email || 'guest'}`
 
@@ -123,6 +124,34 @@ export function VideoGenerator({ format, quality, sessionKey, onVideoCreated, on
       try { sessionStorage.removeItem(sessionArchiveKey) } catch { /* ignore */ }
     }
   }, [sessionKey, sessionArchiveKey])
+
+  useEffect(() => {
+    if (!archiveVideo) return
+    const vData: PreviewVideo = {
+      title: archiveVideo.title || archiveVideo.prompt,
+      prompt: archiveVideo.prompt,
+      voice: archiveVideo.voice,
+      format: archiveVideo.format,
+      quality: archiveVideo.quality,
+      imageUrl: archiveVideo.image_url,
+      videoUrl: archiveVideo.video_url || null,
+    }
+    setMessages([
+      {
+        id: `arch-u-${archiveVideo.id}`,
+        role: 'user',
+        text: archiveVideo.prompt,
+        media: archiveVideo.image_url,
+        mediaKind: archiveVideo.image_url ? 'image' : null,
+      },
+      {
+        id: `arch-s-${archiveVideo.id}`,
+        role: 'system',
+        text: archiveVideo.video_url ? 'Saqlangan video arxivi (davomini yaratishingiz mumkin)' : 'Video fayli topilmadi',
+        videoData: archiveVideo.video_url ? vData : null,
+      },
+    ])
+  }, [archiveVideo])
 
   useEffect(() => {
     try {
