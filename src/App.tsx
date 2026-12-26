@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Menu, Plus, Clapperboard, MessageSquare, BellRing } from 'lucide-react'
+import { App as CapacitorApp } from '@capacitor/app'
 import { useAuth } from '@/lib/auth'
 import { supabase, VideoRow, NotificationRow, AppSettingsRow } from '@/lib/supabase'
 import { showSystemBanner } from '@/lib/notifySound'
@@ -54,62 +55,32 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    window.history.pushState({ bekAiGuard: true }, '')
+    let listenerHandle: { remove: () => Promise<void> } | null = null
 
-    const onPopState = () => {
-      if (preview) {
-        setPreview(null)
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (showPricing) {
-        closePricing()
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (showSettings) {
-        setShowSettings(false)
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (showHelp) {
-        setShowHelp(false)
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (showSupportChat) {
-        setShowSupportChat(false)
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (showNotif) {
-        setShowNotif(false)
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (sidebarOpen) {
-        setSidebarOpen(false)
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
-      if (tab === 'chat') {
-        setTab('video')
-        window.history.pushState({ bekAiGuard: true }, '')
-        return
-      }
+    CapacitorApp.addListener('backButton', () => {
+      if (preview) { setPreview(null); return }
+      if (showPricing) { closePricing(); return }
+      if (showSettings) { setShowSettings(false); return }
+      if (showHelp) { setShowHelp(false); return }
+      if (showSupportChat) { setShowSupportChat(false); return }
+      if (showNotif) { setShowNotif(false); return }
+      if (sidebarOpen) { setSidebarOpen(false); return }
+      if (tab === 'chat') { setTab('video'); return }
 
       const now = Date.now()
       if (now - lastBackPressRef.current < 2000) {
-        window.history.back()
+        CapacitorApp.exitApp()
       } else {
         lastBackPressRef.current = now
-        window.history.pushState({ bekAiGuard: true }, '')
         triggerBanner('BEK AI', 'Ilovadan chiqish uchun yana bir marta orqaga bosing', 'success')
       }
-    }
+    }).then((h) => {
+      listenerHandle = h
+    }).catch(() => {})
 
-    window.addEventListener('popstate', onPopState)
-    return () => window.removeEventListener('popstate', onPopState)
+    return () => {
+      listenerHandle?.remove().catch(() => {})
+    }
   }, [preview, showPricing, closePricing, showSettings, showHelp, showSupportChat, showNotif, sidebarOpen, tab, triggerBanner])
 
   const loadHistory = useCallback(async () => {
