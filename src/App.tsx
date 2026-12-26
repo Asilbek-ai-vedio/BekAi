@@ -34,6 +34,7 @@ export default function App() {
   const [notifications, setNotifications] = useState<NotificationRow[]>([])
   const [appSettings, setAppSettings] = useState<AppSettingsRow | null>(null)
   const [chatKey, setChatKey] = useState(0)
+  const [archiveVideo, setArchiveVideo] = useState<(VideoRow & { video_url?: string | null }) | null>(null)
   const [preview, setPreview] = useState<PreviewVideo | null>(null)
   const [banner, setBanner] = useState<{ title: string; text: string; type: 'success' | 'error' } | null>(null)
   const lastBackPressRef = useRef<number>(0)
@@ -129,7 +130,7 @@ export default function App() {
       .maybeSingle()
     if (data) setAppSettings(data as AppSettingsRow)
   }, [])
-    useEffect(() => {
+  useEffect(() => {
     if (!user) return
     loadHistory()
     loadNotifications()
@@ -230,7 +231,10 @@ export default function App() {
           </button>
           <NotificationsBell open={showNotif} onOpenChange={setShowNotif} items={notifications} />
           <button
-            onClick={() => setChatKey((k) => k + 1)}
+            onClick={() => {
+              setArchiveVideo(null)
+              setChatKey((k) => k + 1)
+            }}
             className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-500 flex items-center justify-center transition-colors"
             aria-label="Yangi chat"
           >
@@ -263,6 +267,7 @@ export default function App() {
           sessionKey={chatKey}
           format={settings?.video_format ?? '9:16'}
           quality={settings?.video_quality ?? '1080p'}
+          archiveVideo={archiveVideo}
           onVideoCreated={loadHistory}
           onToast={triggerBanner}
         />
@@ -273,7 +278,10 @@ export default function App() {
       <Sidebar
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        onNewVideo={() => setChatKey((k) => k + 1)}
+        onNewVideo={() => {
+          setArchiveVideo(null)
+          setChatKey((k) => k + 1)
+        }}
         onShowPricing={openPricing}
         onShowSettings={() => setShowSettings(true)}
         onShowHelp={() => setShowHelp(true)}
@@ -282,15 +290,8 @@ export default function App() {
         onOpenVideo={(id) => {
           const found = history.find((v) => v.id === id)
           if (found) {
-            setPreview({
-              title: found.title || found.prompt,
-              prompt: found.prompt,
-              voice: found.voice,
-              format: found.format,
-              quality: found.quality,
-              imageUrl: found.image_url,
-              videoUrl: (found as VideoRow & { video_url?: string | null }).video_url,
-            })
+            setTab('video')
+            setArchiveVideo({ ...(found as VideoRow & { video_url?: string | null }) })
           }
         }}
       />
