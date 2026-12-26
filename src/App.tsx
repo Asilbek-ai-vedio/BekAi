@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Menu, Plus, Clapperboard, MessageSquare, BellRing } from 'lucide-react'
+import { App as CapacitorApp } from '@capacitor/app'
 import { useAuth } from '@/lib/auth'
 import { supabase, VideoRow, NotificationRow, AppSettingsRow } from '@/lib/supabase'
 import { showSystemBanner } from '@/lib/notifySound'
@@ -35,6 +36,7 @@ export default function App() {
   const [chatKey, setChatKey] = useState(0)
   const [preview, setPreview] = useState<PreviewVideo | null>(null)
   const [banner, setBanner] = useState<{ title: string; text: string; type: 'success' | 'error' } | null>(null)
+  const lastBackPressRef = useRef<number>(0)
 
   const triggerBanner = useCallback((title: string, text: string, type: 'success' | 'error' = 'success') => {
     setBanner({ title, text, type })
@@ -46,10 +48,63 @@ export default function App() {
     try { sessionStorage.setItem('bek-pricing-open', '1') } catch { /* ignore */ }
   }
 
-  const closePricing = () => {
+  const closePricing = useCallback(() => {
     setShowPricing(false)
     try { sessionStorage.removeItem('bek-pricing-open') } catch { /* ignore */ }
-  }
+  }, [])
+
+  useEffect(() => {
+    let listenerHandle: { remove: () => Promise<void> } | null = null
+
+    CapacitorApp.addListener('backButton', () => {
+      if (preview) {
+        setPreview(null)
+        return
+      }
+      if (showPricing) {
+        closePricing()
+        return
+      }
+      if (showSettings) {
+        setShowSettings(false)
+        return
+      }
+      if (showHelp) {
+        setShowHelp(false)
+        return
+      }
+      if (showSupportChat) {
+        setShowSupportChat(false)
+        return
+      }
+      if (showNotif) {
+        setShowNotif(false)
+        return
+      }
+      if (sidebarOpen) {
+        setSidebarOpen(false)
+        return
+      }
+      if (tab === 'chat') {
+        setTab('video')
+        return
+      }
+
+      const now = Date.now()
+      if (now - lastBackPressRef.current < 2000) {
+        CapacitorApp.exitApp()
+      } else {
+        lastBackPressRef.current = now
+        triggerBanner('BEK AI', 'Ilovadan chiqish uchun yana bir marta orqaga bosing', 'success')
+      }
+    }).then((h) => {
+      listenerHandle = h
+    }).catch(() => { /* web fallback */ })
+
+    return () => {
+      listenerHandle?.remove().catch(() => {})
+    }
+  }, [preview, showPricing, closePricing, showSettings, showHelp, showSupportChat, showNotif, sidebarOpen, tab, triggerBanner])
 
   const loadHistory = useCallback(async () => {
     if (!user) return
@@ -74,8 +129,7 @@ export default function App() {
       .maybeSingle()
     if (data) setAppSettings(data as AppSettingsRow)
   }, [])
-
-  useEffect(() => {
+    useEffect(() => {
     if (!user) return
     loadHistory()
     loadNotifications()
@@ -123,7 +177,7 @@ export default function App() {
   }
 
   if (!session) return <AuthScreen />
-    return (
+  return (
     <div className="app-shell flex flex-col relative">
       {banner && (
         <div
