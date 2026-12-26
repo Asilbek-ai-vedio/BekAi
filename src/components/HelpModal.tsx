@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X, HelpCircle, ChevronDown, MessageCircle, Sparkles, Clapperboard, Coins, Mic, ShieldCheck } from 'lucide-react'
+import { X, HelpCircle, ChevronDown, MessageCircle, Sparkles, Clapperboard, Coins, Volume2, ShieldCheck, ArrowRight } from 'lucide-react'
 
 interface HelpModalProps {
   open: boolean
@@ -11,32 +11,32 @@ const FAQ_ITEMS = [
   {
     icon: Sparkles,
     q: 'BEK AI qanday ishlaydi?',
-    a: 'BEK AI eng zamonaviy sunʼiy intellekt modellaridan foydalanadi. Siz yozgan oʻzbekcha matn, yuklagan rasm yoki ovozingizni avtomatik qayta ishlab, yuqori sifatli HD video va professional maslahatlar tayyorlab beradi.',
+    a: 'BEK AI — oʻzbek tilida ishlaydigan zamonaviy sunʼiy intellekt video studiyasi. Siz yozgan sahna tasviri va matn asosida 3D multfilm (Gapiruvchi mevalar), kino uslubidagi AI hikoyalar, Reels videolar yaratadi hamda yuklagan rasmlaringizni jonlantirib beradi.',
   },
   {
     icon: Clapperboard,
-    q: 'Matn yoki rasmdan video qanday yasaladi?',
-    a: '1) Asosiy ekranda "Video yaratish" boʻlimini tanlang.\n2) Qanday video xohlayotganingizni oʻzbek tilida batafsil yozing (masalan: "Togʻda quyosh botishi, kinodek").\n3) Agar rasmingizni jonlantirmoqchi boʻlsangiz, chap tarafdagi "+" tugmasidan rasm yuklang.\n4) Yuborish (➤) tugmasini bosing — 1–2 daqiqada tayyor video chiqadi.',
+    q: '4 ta asosiy rejim qanday ishlaydi?',
+    a: '🍎 Gapiruvchi mevalar — 3D Pixar/Disney multfilm uslubida kulgili gapiruvchi meva va sabzavotlar videosi yaratadi.\n📖 AI hikoyalar — haqiqiy kino (4K) uslubida taʼsirli hikoya va voqealar yaratadi.\n🖼️ Rasmni jonlantirish — chap tarafdagi "+" tugmasidan yuklangan rasmni harakatga keltiradi.\n📱 Reels uchun video — Instagram va YouTube Shorts uchun trend kadrlar tayyorlaydi.',
   },
   {
-    icon: Mic,
-    q: 'Videoni oʻz ovozim bilan qanday dublyaj qilaman?',
-    a: '1) "+" tugmasini bosib telefoningizdan tayyor videoni yuklang.\n2) Pastdagi "Oʻz ovozimni yozish" tugmasini bosing va gapiring, tugatgach yana bosib toʻxtating.\n3) Yuborish tugmasini bosing — AI ovozingizni videoga moslashtirib dublyaj qiladi.',
+    icon: Volume2,
+    q: 'KADR va DIKTOR OVOZI qanday toʻldiriladi?',
+    a: '1) Yuqoridagi "🎬 KADR:" katagiga videoda nima koʻrinishini yozing (masalan: "Oshxonada stol ustida olma va banan gaplashib oʻtiribdi").\n2) Pastdagi "🎙️ DIKTOR OVOZI:" katagiga diktor oʻzbek tilida aytishi kerak boʻlgan gapni yozing (agar boʻsh qoldirsangiz, AI oʻzi mos gap yozib oʻqiydi).\n3) Pastki paneldan "Erkak AI ovoz", "Ayol AI ovoz" yoki "Ovozsiz / Musiqali" rejimini tanlang.',
+  },
+  {
+    icon: ArrowRight,
+    q: '1 daqiqalik uzun video (Davomini yaratish) qanday qilinadi?',
+    a: '1) Birinchi 5s yoki 10s videoni yarating.\n2) Tayyor video ostidagi yashil "➡️ Davomini yaratish" tugmasini bosing — ilova videoning oxirgi kadrini avtomatik rasm qilib biriktiradi.\n3) Keyingi sahnada nima boʻlishini yozing va yuboring — shunda qahramonlar va fon oʻzgarmasdan video davom etadi.\n4) Xuddi shu tarzda yon menyudagi eski videolaringizni ochib ham davomini yasashingiz mumkin.',
   },
   {
     icon: Coins,
-    q: 'Tangalar nima va qanday ishlatiladi?',
-    a: 'Tanga — ilova ichidagi ichki valyuta. 1 ta AI video yaratish narxi 5 tanga. Yangi roʻyxatdan oʻtganingizda hisobingizga boshlangʻich tangalar beriladi. Tangalar tugaganda "+ Tanga olish" boʻlimidan yangi tarif sotib olishingiz mumkin.',
-  },
-  {
-    icon: Sparkles,
-    q: 'AI Maslahatchi qanday ishlaydi va narxi qancha?',
-    a: 'AI Maslahatchi sizga Reels ssenariylari, trend gʻoyalar va har qanday savollarga oʻzbek tilida javob beradi. Yangi foydalanuvchilar uchun 10 ta savol mutlaqo BEPUL. Istalgan tarifni sotib olgan foydalanuvchilarga esa AI Maslahatchi cheksiz va tekin sovgʻa sifatida ishlaydi!',
+    q: 'Tangalar va davomiylik narxlari qanday?',
+    a: '🎁 Yangi roʻyxatdan oʻtganingizda 10 tanga bepul bonus beriladi.\n⏱️ 5 soniyalik video (5s) = 5 tanga.\n⏱️ 10 soniyalik video (10s) = 10 tanga.\n🔄 Agar texnik sabab bilan video tayyor boʻlmasa, tangalaringiz avtomatik ravishda balansga qaytariladi.',
   },
   {
     icon: ShieldCheck,
-    q: 'Toʻlov qanday amalga oshiriladi va tanga qachon tushadi?',
-    a: '"+ Tanga olish" boʻlimidan oʻzingizga mos tarifni tanlang, koʻrsatilgan Uzcard/Humo kartaga toʻlov qiling va toʻlov cheki rasmini yuklab yuboring. Admin tekshirib tasdiqlashi bilan (odatda 5–15 daqiqada) tangalar hisobingizga avtomatik qoʻshiladi.',
+    q: 'Tanga sotib olish tariflari qanday?',
+    a: '"+ Tanga olish" boʻlimidan oʻzingizga mos tarifni tanlang:\n• Boshlangʻich: 15 000 soʻm = 35 tanga\n• Standart: 35 000 soʻm = 90 tanga\n• Pro: 75 000 soʻm = 210 tanga\nUzcard/Humo kartaga toʻlov qilib chekni yuklang — admin tasdiqlagach tangalar qoʻshiladi va AI Maslahatchi tekin ochiladi.',
   },
 ]
 
@@ -50,7 +50,7 @@ export function HelpModal({ open, onClose, onOpenChat }: HelpModalProps) {
       <div className="flex items-center justify-between px-4 py-3.5 border-b border-gray-800 bg-gray-900">
         <div className="flex items-center gap-2">
           <HelpCircle className="w-5 h-5 text-blue-400" />
-          <h2 className="text-base font-semibold text-zinc-50">Yordam va Qoʻllanma</h2>
+          <h2 className="text-base font-semibold text-zinc-50">Qoʻllanma</h2>
         </div>
         <button onClick={onClose} className="p-1.5 rounded-lg bg-gray-800 text-zinc-300 hover:text-white">
           <X className="w-5 h-5" />
@@ -61,7 +61,7 @@ export function HelpModal({ open, onClose, onOpenChat }: HelpModalProps) {
         <div className="rounded-2xl bg-gradient-to-br from-blue-600/20 to-purple-600/20 border border-blue-500/30 p-4 mb-2">
           <h3 className="text-sm font-semibold text-white">BEK AI toʻliq qoʻllanmasi</h3>
           <p className="text-xs text-zinc-300 mt-1">
-            Quyidagi savollar ustiga bosib, ilovaning barcha imkoniyatlari haqida batafsil maʼlumot oling.
+            Quyidagi boʻlimlar ustiga bosib, video yaratish va davom ettirish tartibi bilan tanishing.
           </p>
         </div>
 
@@ -104,7 +104,7 @@ export function HelpModal({ open, onClose, onOpenChat }: HelpModalProps) {
           className="w-full flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-500 text-white text-sm font-semibold py-3.5 rounded-xl shadow-lg shadow-blue-600/25 transition"
         >
           <MessageCircle className="w-4.5 h-4.5" />
-          Admin bilan jonli chat
+          Chat orqali yozish
         </button>
       </div>
     </div>
